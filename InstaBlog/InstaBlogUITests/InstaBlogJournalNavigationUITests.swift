@@ -217,6 +217,56 @@ final class InstaBlogJournalNavigationUITests: InstaBlogUITestCase {
     }
 
     @MainActor
+    func testJournalCanScrollBackAcrossGalleryDays() throws {
+        let app = makeApp()
+        app.launchArguments.append("-ui-testing-journal-gallery-scroll")
+        app.launch()
+
+        assertCanScrollBackAcrossGalleryDays(in: app)
+    }
+
+    @MainActor
+    func testTripCanScrollBackAcrossGalleryDays() throws {
+        let app = makeApp()
+        app.launchArguments.append("-ui-testing-journal-gallery-scroll")
+        app.launch()
+        openSeededTripJournal(in: app)
+
+        assertCanScrollBackAcrossGalleryDays(in: app)
+    }
+
+    @MainActor
+    private func assertCanScrollBackAcrossGalleryDays(in app: XCUIApplication) {
+        let newestCard = journalCard(containing: "Gallery scroll day 24 entry 2", in: app)
+        let oldestCard = journalCard(containing: "Gallery scroll day 19 entry 0", in: app)
+        let newestDay = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", "DAY 6 OF")
+        ).firstMatch
+        XCTAssertTrue(newestCard.waitForExistence(timeout: uiLoadTimeout))
+        XCTAssertTrue(newestCard.isHittable)
+        XCTAssertTrue(newestDay.isHittable)
+
+        // Cross multiple lazy day boundaries twice so galleries are recreated on return.
+        for _ in 0..<2 {
+            for _ in 0..<32 {
+                if oldestCard.isHittable { break }
+                app.swipeUp(velocity: .fast)
+            }
+            XCTAssertTrue(oldestCard.isHittable, "Expected to reach the oldest gallery-test day.")
+
+            for _ in 0..<32 {
+                if newestDay.isHittable { break }
+                app.swipeDown(velocity: .slow)
+            }
+            XCTAssertTrue(
+                waitForPredicate(NSPredicate(format: "hittable == true"), on: newestDay),
+                "Manual scrolling must reach the newest day header after crossing gallery days."
+            )
+            XCTAssertTrue(newestCard.isHittable)
+        }
+    }
+
+    @MainActor
     func testDetailHidesAppTabBar() throws {
         try XCTSkipIf(
             UIDevice.current.userInterfaceIdiom == .pad,

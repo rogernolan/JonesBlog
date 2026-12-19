@@ -116,6 +116,34 @@ nonisolated enum DevelopmentSampleData {
         )
     }()
 
+    static let journalGalleryScrollUITestSeed: FirstRunSeed = {
+        let items = (19...24).flatMap { day in
+            (0..<(day.isMultiple(of: 2) ? 3 : 1)).map { index in
+                FirstRunBlogItemSeed(
+                    authorDisplayName: "Rog",
+                    date: date(year: 2026, month: 6, day: day, hour: 12, minute: index),
+                    timeZoneIdentifier: "Europe/Paris",
+                    localDay: "2026-06-\(day)",
+                    blogText: "Gallery scroll day \(day) entry \(index)",
+                    locationName: "Camargue",
+                    countryCode: "FR",
+                    weatherTemperatureCelsius: 22,
+                    weatherConditionCode: "Sunny",
+                    photoFilenames: day.isMultiple(of: 2) ? ["harbour.jpg", "flamingos.jpg"] : []
+                )
+            }
+        }
+        return FirstRunSeed(
+            primaryBloggerDisplayName: firstRunSeed.primaryBloggerDisplayName,
+            additionalBloggerDisplayNames: firstRunSeed.additionalBloggerDisplayNames,
+            tripTitle: firstRunSeed.tripTitle,
+            tripDescription: firstRunSeed.tripDescription,
+            startLocalDay: "2026-06-19",
+            endLocalDay: nil,
+            items: items
+        )
+    }()
+
     static let elevationUITestSeed: FirstRunSeed = {
         guard let firstItem = firstRunSeed.items.first else { return firstRunSeed }
         let elevationItem = FirstRunBlogItemSeed(

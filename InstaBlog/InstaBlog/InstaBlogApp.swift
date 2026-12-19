@@ -349,6 +349,18 @@ struct InstaBlogApp: App {
                 if isUITesting && ProcessInfo.processInfo.arguments.contains("-ui-testing-seed-elevation") {
                     try Self.prepareElevationUITest(database: database)
                 }
+                if isUITesting && ProcessInfo.processInfo.arguments.contains("-ui-testing-journal-gallery-scroll") {
+                    try await database.write { db in
+                        guard let item = try BlogItem.order(by: { $0.itemDate.desc() }).fetchOne(db) else { return }
+                        try BlogItem.find(item.id)
+                            .update {
+                                $0.showMap = #bind(true)
+                                $0.latitude = #bind(43.453)
+                                $0.longitude = #bind(4.427)
+                            }
+                            .execute(db)
+                    }
+                }
 #endif
                 try finishPreparing(
                     database: database,
@@ -830,6 +842,8 @@ struct InstaBlogApp: App {
                 return DevelopmentSampleData.historicalTripUITestSeed
             } else if ProcessInfo.processInfo.arguments.contains("-ui-testing-journal-scroll-regression") {
                 return DevelopmentSampleData.journalScrollRegressionUITestSeed
+            } else if ProcessInfo.processInfo.arguments.contains("-ui-testing-journal-gallery-scroll") {
+                return DevelopmentSampleData.journalGalleryScrollUITestSeed
             } else if ProcessInfo.processInfo.arguments.contains("-ui-testing-seed-gallery") {
                 return DevelopmentSampleData.galleryUITestSeed
             } else if ProcessInfo.processInfo.arguments.contains("-ui-testing-seed-photo-layout") {

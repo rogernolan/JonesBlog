@@ -1,9 +1,28 @@
 import CoreGraphics
 import Foundation
+import SwiftUI
 import Testing
 @testable import InstaBlog
 
 struct FilmstripPhotoLayoutTests {
+    @MainActor
+    @Test(arguments: [CGFloat(362), CGFloat(744), CGFloat(1_400)])
+    func galleryHasItsFinalHeightOnFirstLayoutAndAfterResize(width: CGFloat) {
+        let host = UIHostingController(
+            rootView: PhotoFilmstripLayout(maximumHeight: 712, trailingPeekWidth: 50) {
+                GeometryReader { _ in Color.clear }
+            }
+        )
+
+        for proposedWidth in [width, width / 2, width] {
+            let size = host.sizeThatFits(in: CGSize(width: proposedWidth, height: 10_000))
+            #expect(abs(size.width - proposedWidth) < 0.001)
+            // Hosting rounds the measured height to screen pixels.
+            #expect(abs(size.height - min(712, (proposedWidth - 50) / (4 / 3))) <= 1)
+            #expect(host.sizeThatFits(in: CGSize(width: proposedWidth, height: 10_000)) == size)
+        }
+    }
+
     @Test func usesPersistedPixelDimensionsWithoutReadingTheImageFile() {
         let photo = PhotoItemDisplay(
             date: .now,
