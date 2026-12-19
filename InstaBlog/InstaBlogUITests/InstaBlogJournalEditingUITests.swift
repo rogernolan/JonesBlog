@@ -674,7 +674,14 @@ final class InstaBlogJournalEditingUITests: InstaBlogUITestCase {
         )
         XCTAssertTrue(app.buttons["BlogItem weather condition"].exists)
         XCTAssertEqual(app.buttons["BlogItem weather condition"].label, "Unknown")
-        XCTAssertTrue(app.staticTexts["BlogItem created date"].exists)
+        let createdDate = app.staticTexts["BlogItem created date"]
+        for _ in 0..<3 where !createdDate.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(
+            waitForPredicate(NSPredicate(format: "isHittable == true"), on: createdDate),
+            "Expected the creation date to be reachable in the new entry form."
+        )
         let saveButton = app.buttons["Save"]
         XCTAssertTrue(saveButton.exists)
         XCTAssertFalse(saveButton.isEnabled)
