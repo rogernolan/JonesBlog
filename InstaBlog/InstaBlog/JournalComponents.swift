@@ -156,7 +156,6 @@ private struct BlogItemPhotoStrip: View {
     let photos: [PhotoItemDisplay]
     let syncStatus: BlogItemSyncStatus
 
-    @State private var availableWidth: CGFloat = 0
     @Environment(\.journalViewportSize) private var journalViewportSize
 
     var body: some View {
@@ -164,21 +163,27 @@ private struct BlogItemPhotoStrip: View {
             let layout = FilmstripPhotoLayout(photo: photo)
             singlePhotoView(photo, layout: layout)
         } else {
-            ScrollView(.horizontal) {
-                LazyHStack(spacing: photoSpacing) {
-                    ForEach(photos) { photo in
-                        let layout = FilmstripPhotoLayout(photo: photo)
-                        photoView(photo, layout: layout)
-                            .frame(width: layout.clampedAspectRatio * photoStripHeight)
-                            .frame(height: photoStripHeight)
-                            .id(photo.id)
+            PhotoFilmstripLayout(
+                maximumHeight: maximumPhotoHeight,
+                trailingPeekWidth: photoPeekWidth + photoSpacing
+            ) {
+                GeometryReader { geometry in
+                    ScrollView(.horizontal) {
+                        LazyHStack(spacing: photoSpacing) {
+                            ForEach(photos) { photo in
+                                let layout = FilmstripPhotoLayout(photo: photo)
+                                photoView(photo, layout: layout)
+                                    .frame(width: layout.clampedAspectRatio * geometry.size.height)
+                                    .frame(height: geometry.size.height)
+                                    .id(photo.id)
+                            }
+                        }
+                        .scrollTargetLayout()
                     }
+                    .scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne))
+                    .scrollIndicators(.hidden)
                 }
-                .scrollTargetLayout()
             }
-            .scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne))
-            .scrollIndicators(.hidden)
-            .frame(height: photoStripHeight)
             .overlay {
                 Color.clear
                     .accessibilityElement(children: .ignore)
@@ -186,20 +191,7 @@ private struct BlogItemPhotoStrip: View {
                     .accessibilityIdentifier("Journal blog item photo strip")
                     .allowsHitTesting(false)
             }
-            .onGeometryChange(for: CGFloat.self) { geometry in
-                geometry.size.width
-            } action: { newWidth in
-                availableWidth = newWidth
-            }
         }
-    }
-
-    private var photoStripHeight: CGFloat {
-        FilmstripPhotoLayout.stripHeight(
-            availableWidth: availableWidth,
-            maximumHeight: maximumPhotoHeight,
-            trailingPeekWidth: photoPeekWidth + photoSpacing
-        )
     }
 
     private var maximumPhotoHeight: CGFloat {
@@ -289,6 +281,35 @@ private struct BlogItemPhotoStrip: View {
         case .none, .available:
             syncStatus.accessibilityDescription
         }
+    }
+}
+
+// Resolve height during layout so recycled lazy rows never resize after appearing.
+struct PhotoFilmstripLayout: Layout {
+    let maximumHeight: CGFloat
+    let trailingPeekWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let proposedWidth = proposal.replacingUnspecifiedDimensions().width
+        let width = proposedWidth.isFinite
+            ? proposedWidth
+            : maximumHeight * FilmstripPhotoLayout.landscapeAspectRatio + trailingPeekWidth
+        return CGSize(
+            width: width,
+            height: FilmstripPhotoLayout.stripHeight(
+                availableWidth: width,
+                maximumHeight: maximumHeight,
+                trailingPeekWidth: trailingPeekWidth
+            )
+        )
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(
+            at: bounds.origin,
+            anchor: .topLeading,
+            proposal: ProposedViewSize(bounds.size)
+        )
     }
 }
 
