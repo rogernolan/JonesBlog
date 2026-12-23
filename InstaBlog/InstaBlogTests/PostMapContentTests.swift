@@ -161,6 +161,21 @@ struct PostMapContentTests {
         #expect(abs(rect.midY - point.y) < 0.001)
     }
 
+    @Test func longDrivesLeaveRoomForMarkerHeadsOnBothAxes() throws {
+        let start = try #require(PostMapPin(latitude: 51, longitude: 0, title: "Start"))
+        for end in [
+            try #require(PostMapPin(latitude: 55, longitude: 0, title: "North")),
+            try #require(PostMapPin(latitude: 51, longitude: -6, title: "West"))
+        ] {
+            let rect = try #require(PostMapContent.mapRect(for: [start, end]))
+            for pin in [start, end] {
+                let point = MKMapPoint(pin.coordinate)
+                let margin = min(point.x - rect.minX, rect.maxX - point.x, point.y - rect.minY, rect.maxY - point.y)
+                #expect(margin / rect.width * 300 >= 50)
+            }
+        }
+    }
+
     @Test func multiplePinsHavePaddingAndDatelineCrossingUsesShortArc() throws {
         let pins = [
             try #require(PostMapPin(latitude: 51, longitude: 179.9, title: "East")),
