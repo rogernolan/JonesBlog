@@ -3,6 +3,46 @@ import UIKit
 
 final class InstaBlogShellUITests: InstaBlogUITestCase {
     @MainActor
+    func testNewEntryWithHistoricalTripsOnly() {
+        checkNewEntryWithoutCurrentTrip(seed: "-ui-testing-historical-trip")
+    }
+
+    @MainActor
+    func testNewEntryWithEmptyBlog() {
+        checkNewEntryWithoutCurrentTrip(seed: "-ui-testing-empty-blog")
+    }
+
+    @MainActor
+    private func checkNewEntryWithoutCurrentTrip(seed: String) {
+        let app = makeApp()
+        app.launchArguments += [seed, "-ui-testing-seed-photo-post-draft"]
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let orientations: [UIDeviceOrientation] = UIDevice.current.userInterfaceIdiom == .pad
+            ? [.portrait, .landscapeLeft] : [.portrait]
+        for orientation in orientations {
+            XCUIDevice.shared.orientation = orientation
+            app.launch()
+            let content = seed == "-ui-testing-empty-blog"
+                ? app.staticTexts["No entries"]
+                : card(withAccessibilityIdentifier: "Journal blog item card", in: app)
+            XCTAssertTrue(content.waitForExistence(timeout: uiLoadTimeout))
+            XCTAssertEqual(app.frame.width > app.frame.height, orientation.isLandscape)
+            let compose = app.buttons["New BlogItem"]
+            XCTAssertTrue(compose.waitForExistence(timeout: uiLoadTimeout))
+            XCTAssertTrue(waitForPredicate(NSPredicate(format: "isHittable == true"), on: compose))
+            compose.tap()
+            let editor = app.textViews["BlogItem blog text"]
+            XCTAssertTrue(editor.waitForExistence(timeout: uiLoadTimeout))
+            editor.tap()
+            editor.typeText("First photo without an open trip")
+            app.buttons["Save"].tap()
+            XCTAssertTrue(journalCard(containing: "First photo without an open trip", in: app)
+                .waitForExistence(timeout: uiLoadTimeout))
+            app.terminate()
+        }
+    }
+
+    @MainActor
     func testSettingsDisplayNameClearButtonOnlyAppearsWhileEditingAndClearsText() throws {
         let app = makeApp()
         app.launch()

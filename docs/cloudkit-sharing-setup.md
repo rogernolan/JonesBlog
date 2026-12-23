@@ -51,6 +51,23 @@ Suggested owner/invitee test:
 
 The current Manage Sharing control is a placeholder; participant-management UI is not yet complete.
 
+## Photo sync tests
+
+`PhotoSyncRoundTripTests` saves an entry without an open trip and checks it in a second database with its own photo directory. The test copies SQLite rows in two stages to simulate text arriving before the photo. It verifies the waiting state, downloaded bytes, caption and a repeat sync. The default test uses an in-memory stand-in for CloudKit.
+
+To exercise Apple's asset storage, sign a simulator into a test iCloud account in Settings. Set `SIMULATOR_UDID` to its identifier from `xcrun simctl list devices available`. Run this from the repository root.
+
+```sh
+TEST_RUNNER_INSTABLOG_TEST_CLOUDKIT=1 xcodebuild test \
+  -project InstaBlog/InstaBlog.xcodeproj -scheme InstaBlog \
+  -destination "id=$SIMULATOR_UDID" -parallel-testing-enabled NO \
+  -only-testing:InstaBlogTests/PhotoSyncRoundTripTests
+```
+
+Check that `developmentCloudKitPhotoTransfer` ran and passed. It requires InstaBlog Dev and the Development environment. It uploads a generated JPEG to a unique temporary private zone, fetches it through the app's media service and removes that zone. A missing account fails the opt-in run before it creates a zone.
+
+Both tests simulate structured record delivery. To check that part too, sign two simulators into the same test account and run InstaBlog Dev normally on both. Save a photo with a caption while no trip is open. Check that the other simulator receives both text and photo, then relaunch and confirm the photo still opens. Use physical devices to check background delivery.
+
 ## Troubleshooting
 
 - An error that the container is missing or unauthorized usually means the App ID is not associated with `iCloud.com.jonesthevan.blog.InstaBlog`, or the signed provisioning profile predates that association.

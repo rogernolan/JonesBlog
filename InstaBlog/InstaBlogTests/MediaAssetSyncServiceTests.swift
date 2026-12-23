@@ -7,6 +7,41 @@ import Testing
 
 @Suite("Media asset sync service", .serialized)
 struct MediaAssetSyncServiceTests {
+    @Test func missingOriginalDownloadsDespiteStaleUploadError() async throws {
+        let fixture = try await Fixture.localAsset(
+            cloudAssetIdentifier: "remote-object",
+            cloudAssetHashMatches: true,
+            cloudAssetSyncError: "Earlier transfer failed"
+        )
+        let remoteURL = fixture.rootURL.appendingPathComponent("remote-image")
+        try FileManager.default.moveItem(at: fixture.localFileURL, to: remoteURL)
+        let record = fixture.remoteObjectRecord(hash: fixture.contentHash, fileURL: remoteURL)
+        let cloud = CloudStub(fetchedRecord: record)
+
+        try await fixture.service(cloud: cloud).synchronize(blogID: fixture.blogID)
+
+        #expect(try Data(contentsOf: fixture.localFileURL) == Data("original image".utf8))
+        #expect(try await fixture.asset().cloudAssetSyncError == nil)
+        #expect(await cloud.savedRecords().isEmpty)
+    }
+
+    @Test func journalDetectsRemoteIdentifierArrivingAfterEntryMetadata() async throws {
+        let fixture = try await Fixture.localAsset()
+        let before = try await fixture.database.read { db in
+            try JournalChangeObserver.token(from: db, blogID: fixture.blogID)
+        }
+        try await fixture.database.write { db in
+            try MediaAsset.find(fixture.assetID).update {
+                $0.cloudAssetIdentifier = #bind("uploaded-photo")
+            }.execute(db)
+        }
+        let after = try await fixture.database.read { db in
+            try JournalChangeObserver.token(from: db, blogID: fixture.blogID)
+        }
+        #expect(after.remoteOriginalCount == before.remoteOriginalCount + 1)
+        #expect(after.mediaAssetCount == before.mediaAssetCount)
+    }
+
     @Test func successfulAssetSaveSurvivesFollowUpStructuredSyncFailure() async throws {
         let fixture = try await Fixture.localAsset()
         let sync = SyncStub(failureOnCall: 2)

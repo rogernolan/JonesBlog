@@ -156,13 +156,6 @@ nonisolated struct MediaAssetSyncService: @unchecked Sendable {
                             }.execute(db)
                         }
                     }
-                } else if asset.externalSyncState == .synced,
-                          asset.cloudAssetSyncError != nil {
-                    try await database.write { db in
-                        try MediaAsset.find(asset.id).update {
-                            $0.cloudAssetSyncError = #bind(nil)
-                        }.execute(db)
-                    }
                 } else if let identifier = remoteIdentifier,
                           (localURL(for: asset) == nil || asset.cloudAssetHash != asset.contentHash) {
                     do {
@@ -170,6 +163,13 @@ nonisolated struct MediaAssetSyncService: @unchecked Sendable {
                     } catch {
                         logFailure(error, operation: "download", assetID: asset.id)
                         firstTransferError = firstTransferError ?? error
+                    }
+                } else if asset.externalSyncState == .synced,
+                          asset.cloudAssetSyncError != nil {
+                    try await database.write { db in
+                        try MediaAsset.find(asset.id).update {
+                            $0.cloudAssetSyncError = #bind(nil)
+                        }.execute(db)
                     }
                 }
             }
