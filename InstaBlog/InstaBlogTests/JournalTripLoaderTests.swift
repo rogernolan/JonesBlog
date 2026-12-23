@@ -5,6 +5,25 @@ import Testing
 @MainActor
 struct JournalTripLoaderTests {
     @Test
+    func refreshingUnchangedTripsKeepsTheListVisible() async {
+        let loader = JournalTripLoader()
+        let blogID = UUID()
+        let trip = historicalTrip(localDay: "2026-06-02")
+        await loader.load(blogID: blogID) { [trip] }
+        let gate = BlockingTripLoad()
+        async let reload: Void = loader.load(blogID: blogID) {
+            gate.block()
+            return [trip]
+        }
+        await gate.waitUntilStarted()
+        #expect(loader.isLoading)
+        #expect(!loader.showsInitialProgress)
+        gate.resume()
+        await reload
+        #expect(loader.trips == [trip])
+    }
+
+    @Test
     func combinedJournalKeepsDaysInReverseOrderWithoutCrossTripRoutes() {
         let earlierDay = DayPostDisplay(
             date: Date(timeIntervalSince1970: 1_000),

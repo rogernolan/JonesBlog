@@ -1299,11 +1299,6 @@ struct TripDetailsEditor: View {
                                 TextEditor(text: $description)
                                     .scrollContentBackground(.hidden)
                                     .frame(minHeight: 120)
-                                    .padding(10)
-                                    .background(
-                                        Color(uiColor: .secondarySystemGroupedBackground),
-                                        in: .rect(cornerRadius: 16)
-                                    )
                                     .focused($focusedTextField, equals: .description)
                                     .overlay(alignment: .topLeading) {
                                         if description.isEmpty {
@@ -1312,8 +1307,14 @@ struct TripDetailsEditor: View {
                                                 .padding(.horizontal, 5)
                                                 .padding(.vertical, 8)
                                                 .allowsHitTesting(false)
+                                                .accessibilityHidden(true)
                                         }
                                     }
+                                    .padding(10)
+                                    .background(
+                                        Color(uiColor: .secondarySystemGroupedBackground),
+                                        in: .rect(cornerRadius: 16)
+                                    )
                                     .accessibilityLabel("Description")
                                     .accessibilityIdentifier("Trip description")
                                 JournalClearTextButton(

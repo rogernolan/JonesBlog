@@ -58,6 +58,7 @@ final class JournalTripLoader {
     private(set) var blogID: Blog.ID?
     var trips: [TripDisplay] = []
     private(set) var isLoading = false
+    var showsInitialProgress: Bool { isLoading && trips.isEmpty }
     private(set) var isLoadingUnassigned = false
     private(set) var failure: JournalNotice?
     private(set) var unassignedFailure: JournalNotice?
@@ -118,7 +119,9 @@ final class JournalTripLoader {
         }
         guard self.fullLoadRequestID == requestID, !Task.isCancelled else { return }
         self.blogID = blogID
-        trips = loadedTrips
+        if trips != loadedTrips {
+            trips = loadedTrips
+        }
         isLoading = false
         failure = nil
     }
@@ -525,7 +528,7 @@ struct ContentView: View {
             IPadShell(
                 trips: $tripLoader.trips,
                 hasResolvedCurrentTrip: tripLoader.blogID == workspace.blog.id,
-                isLoadingAllTrips: shouldLoadAllTrips && tripLoader.isLoading,
+                isLoadingAllTrips: shouldLoadAllTrips && tripLoader.showsInitialProgress,
                 isLoadingUnassigned: tripLoader.isLoadingUnassigned,
                 isLoadingShareTrips: shouldLoadAllTrips && !hasLoadedAllTrips,
                 journalService: journalService,
@@ -544,7 +547,7 @@ struct ContentView: View {
             IPhoneShell(
                 trips: $tripLoader.trips,
                 hasResolvedCurrentTrip: tripLoader.blogID == workspace.blog.id,
-                isLoadingAllTrips: shouldLoadAllTrips && tripLoader.isLoading,
+                isLoadingAllTrips: shouldLoadAllTrips && tripLoader.showsInitialProgress,
                 isLoadingUnassigned: tripLoader.isLoadingUnassigned,
                 isLoadingShareTrips: shouldLoadAllTrips && !hasLoadedAllTrips,
                 journalService: journalService,
