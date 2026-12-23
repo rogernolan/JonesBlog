@@ -258,6 +258,42 @@ final class InstaBlogJournalEditingUITests: InstaBlogUITestCase {
     }
 
     @MainActor
+    func testEditingCaptionKeepsPhotoVisibleAboveLongPost() {
+        let app = makeApp()
+        app.launchArguments += ["-ui-testing-seed-photo-post-draft", "-ui-testing-open-compose"]
+        app.launch()
+        dismissComposeSetupPrompts()
+
+        let body = app.textViews["BlogItem blog text"]
+        XCTAssertTrue(body.waitForExistence(timeout: uiLoadTimeout))
+        body.tap()
+        body.typeText("First line" + String(repeating: "\n", count: 48) + "Last line")
+        app.buttons["Save"].tap()
+        let card = journalCard(containing: "First line", in: app)
+        XCTAssertTrue(card.waitForExistence(timeout: uiLoadTimeout))
+        let photo = descendant(withAccessibilityIdentifier: "Journal blog item photo", in: card)
+        XCTAssertTrue(photo.waitForExistence(timeout: uiLoadTimeout))
+        photo.tap()
+
+        let caption = app.textFields["Photo caption"]
+        XCTAssertTrue(caption.waitForExistence(timeout: uiLoadTimeout))
+        XCTAssertTrue((body.value as? String)?.hasSuffix("Last line") == true)
+        // Leave the caption visible with the top of the photo scrolled out of view.
+        let strip = app.scrollViews["Photo editor filmstrip"]
+        let start = strip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
+        let end = strip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertLessThan(strip.frame.minY, app.navigationBars.firstMatch.frame.maxY)
+        XCTAssertTrue(waitForPredicate(NSPredicate(format: "isHittable == true"), on: caption))
+        caption.tap()
+        caption.typeText("Hilltop")
+        XCTAssertTrue(waitForPredicate(NSPredicate(format: "value == %@", "Hilltop"), on: caption))
+        XCTAssertTrue(caption.isHittable)
+        XCTAssertTrue(app.buttons["Remove photo"].firstMatch.isHittable)
+        XCTAssertGreaterThanOrEqual(strip.frame.minY, app.navigationBars.firstMatch.frame.maxY - 1)
+    }
+
+    @MainActor
     func testPhotoCaptionIgnoresReturn() throws {
         let app = makeApp()
         app.launchArguments.append("-ui-testing-seed-photo-post-draft")

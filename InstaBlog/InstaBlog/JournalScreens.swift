@@ -697,6 +697,7 @@ struct BlogItemDetailView: View {
                         .scrollIndicators(.hidden)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityIdentifier("Photo editor filmstrip")
+                        .id("Photo editor filmstrip")
                         addPhotoButton(title: "Add Another Photo")
                     }
                 }
@@ -779,16 +780,23 @@ struct BlogItemDetailView: View {
             .onChange(of: date) { _, _ in
                 refreshHistoricalWeatherForCurrentSelection()
             }
+            .onChange(of: focusedPhotoCaptionID) { _, id in
+                guard id != nil else { return }
+                scrollProxy.scrollTo("Photo editor filmstrip", anchor: .top)
+            }
             .onChange(of: isBlogTextFocused) { _, focused in
-                guard focused else { return }
+                guard focused, focusedPhotoCaptionID == nil else { return }
                 scrollProxy.scrollTo("BlogItem blog text", anchor: .center)
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
-                guard isBlogTextFocused else { return }
                 Task { @MainActor in
                     await Task.yield()
-                    withAnimation(.easeOut(duration: 0.15)) {
-                        scrollProxy.scrollTo("BlogItem blog text", anchor: .center)
+                    if focusedPhotoCaptionID != nil {
+                        scrollProxy.scrollTo("Photo editor filmstrip", anchor: .top)
+                    } else if isBlogTextFocused {
+                        withAnimation(.easeOut(duration: 0.15)) {
+                            scrollProxy.scrollTo("BlogItem blog text", anchor: .center)
+                        }
                     }
                 }
             }
