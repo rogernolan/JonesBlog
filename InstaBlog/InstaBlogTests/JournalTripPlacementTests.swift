@@ -4,6 +4,18 @@ import Testing
 
 struct JournalTripPlacementTests {
     @Test
+    func completedTripWarningStartsAfterTheInclusiveEndDay() {
+        let trip = TripDisplay(
+            title: "Scotland", startLocalDay: "2027-06-01", endLocalDay: "2027-06-14", days: []
+        )
+        let placement = JournalTripPlacement.resolve(localDay: "2027-06-02", in: [trip])
+        #expect(!placement.isCompleted(asOf: "2027-06-10"))
+        #expect(!placement.isCompleted(asOf: "2027-06-14"))
+        #expect(placement.isCompleted(asOf: "2027-06-15"))
+        #expect(!JournalTripPlacement.unassigned.isCompleted(asOf: "2027-06-15"))
+    }
+
+    @Test
     func openTripContainsItsDayRange() {
         let trip = TripDisplay(
             title: "Scotland",

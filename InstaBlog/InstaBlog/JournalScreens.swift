@@ -697,6 +697,7 @@ struct BlogItemDetailView: View {
                         .scrollIndicators(.hidden)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityIdentifier("Photo editor filmstrip")
+                        .id("Photo editor filmstrip")
                         addPhotoButton(title: "Add Another Photo")
                     }
                 }
@@ -779,16 +780,23 @@ struct BlogItemDetailView: View {
             .onChange(of: date) { _, _ in
                 refreshHistoricalWeatherForCurrentSelection()
             }
+            .onChange(of: focusedPhotoCaptionID) { _, id in
+                guard id != nil else { return }
+                scrollProxy.scrollTo("Photo editor filmstrip", anchor: .top)
+            }
             .onChange(of: isBlogTextFocused) { _, focused in
-                guard focused else { return }
+                guard focused, focusedPhotoCaptionID == nil else { return }
                 scrollProxy.scrollTo("BlogItem blog text", anchor: .center)
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
-                guard isBlogTextFocused else { return }
                 Task { @MainActor in
                     await Task.yield()
-                    withAnimation(.easeOut(duration: 0.15)) {
-                        scrollProxy.scrollTo("BlogItem blog text", anchor: .center)
+                    if focusedPhotoCaptionID != nil {
+                        scrollProxy.scrollTo("Photo editor filmstrip", anchor: .top)
+                    } else if isBlogTextFocused {
+                        withAnimation(.easeOut(duration: 0.15)) {
+                            scrollProxy.scrollTo("BlogItem blog text", anchor: .center)
+                        }
                     }
                 }
             }
@@ -923,12 +931,12 @@ struct BlogItemDetailView: View {
         HStack(spacing: 12) {
             JournalDetailRowIcon(systemName: "calendar")
             Text("Date")
-                .foregroundStyle(isClosedTripPlacement ? Color.red : Color.primary)
+                .foregroundStyle(isCompletedTripPlacement ? Color.red : Color.primary)
             Spacer(minLength: 12)
             DatePicker("Date", selection: dateBinding, in: ...Date(), displayedComponents: [.date])
                 .labelsHidden()
                 .datePickerStyle(.compact)
-                .tint(isClosedTripPlacement ? .red : AppColors.controlTint)
+                .tint(isCompletedTripPlacement ? .red : AppColors.controlTint)
                 .accessibilityLabel("Change date")
                 .accessibilityIdentifier("BlogItem date")
         }
@@ -944,9 +952,11 @@ struct BlogItemDetailView: View {
         case .openTrip:
             EmptyView()
         case .closedTrip(let trip):
-            datePlacementWarningRow(
-                message: "This entry will be added to the completed trip “\(trip.title)”."
-            )
+            if isCompletedTripPlacement {
+                datePlacementWarningRow(
+                    message: "This entry will be added to the completed trip “\(trip.title)”."
+                )
+            }
         case .unassigned:
             datePlacementWarningRow(message: "This entry will not be assigned to a trip.")
         }
@@ -974,9 +984,8 @@ struct BlogItemDetailView: View {
         )
     }
 
-    private var isClosedTripPlacement: Bool {
-        if case .closedTrip = datePlacement { return true }
-        return false
+    private var isCompletedTripPlacement: Bool {
+        datePlacement?.isCompleted(asOf: JournalDayProgress.localDay(from: .now)) == true
     }
 
     private var isUnassignedPlacement: Bool {

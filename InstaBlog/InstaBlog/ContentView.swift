@@ -58,6 +58,7 @@ final class JournalTripLoader {
     private(set) var blogID: Blog.ID?
     var trips: [TripDisplay] = []
     private(set) var isLoading = false
+    var showsInitialProgress: Bool { isLoading && trips.isEmpty }
     private(set) var isLoadingUnassigned = false
     private(set) var failure: JournalNotice?
     private(set) var unassignedFailure: JournalNotice?
@@ -118,7 +119,9 @@ final class JournalTripLoader {
         }
         guard self.fullLoadRequestID == requestID, !Task.isCancelled else { return }
         self.blogID = blogID
-        trips = loadedTrips
+        if trips != loadedTrips {
+            trips = loadedTrips
+        }
         isLoading = false
         failure = nil
     }
@@ -404,9 +407,12 @@ struct ContentView: View {
             attempt: journalObservationAttempt
         )) {
             do {
-                for try await _ in observeJournalChanges(workspace.blog.id) {
+                var previousOriginalCount: Int?
+                for try await change in observeJournalChanges(workspace.blog.id) {
                     guard !Task.isCancelled else { return }
                     blogUpdateRetryState.registerRecovery(for: .journal)
+                    let originalsArrived = change.remoteOriginalCount > (previousOriginalCount ?? change.remoteOriginalCount)
+                    previousOriginalCount = change.remoteOriginalCount
                     let service = journalService
                     if shouldLoadAllTrips {
                         await tripLoader.load(blogID: workspace.blog.id) {
@@ -416,6 +422,10 @@ struct ContentView: View {
                         await tripLoader.loadCurrentTrip(blogID: workspace.blog.id) {
                             try service.loadCurrentTrip()
                         }
+                    }
+                    // The photo record can arrive after the entry and the initial sync pass.
+                    if originalsArrived, tripLoader.trips.contains(where: \.hasMissingOriginal) {
+                        requestTripsReload()
                     }
                 }
             } catch {
@@ -449,6 +459,10 @@ struct ContentView: View {
             guard !Self.isRunningUITests else { return }
             guard scenePhase == .active else { return }
             await sharingService.synchronizeCloudState()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active, journalService.mediaAssetSyncService != nil else { return }
+            requestTripsReload()
         }
         .task(id: workspaceObservationAttempt) {
             do {
@@ -514,7 +528,7 @@ struct ContentView: View {
             IPadShell(
                 trips: $tripLoader.trips,
                 hasResolvedCurrentTrip: tripLoader.blogID == workspace.blog.id,
-                isLoadingAllTrips: shouldLoadAllTrips && tripLoader.isLoading,
+                isLoadingAllTrips: shouldLoadAllTrips && tripLoader.showsInitialProgress,
                 isLoadingUnassigned: tripLoader.isLoadingUnassigned,
                 isLoadingShareTrips: shouldLoadAllTrips && !hasLoadedAllTrips,
                 journalService: journalService,
@@ -533,7 +547,7 @@ struct ContentView: View {
             IPhoneShell(
                 trips: $tripLoader.trips,
                 hasResolvedCurrentTrip: tripLoader.blogID == workspace.blog.id,
-                isLoadingAllTrips: shouldLoadAllTrips && tripLoader.isLoading,
+                isLoadingAllTrips: shouldLoadAllTrips && tripLoader.showsInitialProgress,
                 isLoadingUnassigned: tripLoader.isLoadingUnassigned,
                 isLoadingShareTrips: shouldLoadAllTrips && !hasLoadedAllTrips,
                 journalService: journalService,
@@ -691,6 +705,14 @@ private struct TripLoadRequest: Equatable {
 }
 
 private extension TripDisplay {
+    var hasMissingOriginal: Bool {
+        days.contains { day in
+            day.blogItems.contains { item in
+                item.photos.contains { $0.availability == .downloading }
+            }
+        }
+    }
+
     var hasPendingUpload: Bool {
         days.contains { day in
             day.blogItems.contains { $0.syncStatus == .pending }

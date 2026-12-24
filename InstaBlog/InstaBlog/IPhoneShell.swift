@@ -427,10 +427,7 @@ struct IPhoneShell: View {
         PhotoPostCaptureFlow(
             journalService: journalService,
             startMode: startMode,
-            onSave: { savedTrip in
-                trips = replaceTrip(savedTrip, in: trips)
-                onReloadTrips()
-            },
+            onSave: onReloadTrips,
             trips: trips,
             onEntrySaved: presentEntryPlacementToast
         )
@@ -605,20 +602,6 @@ struct IPhoneShell: View {
             scrollTrigger: $journalScrollTrigger,
             draftStore: draftStore
         )
-    }
-
-    private func replaceTrip(_ trip: TripDisplay, in trips: [TripDisplay]) -> [TripDisplay] {
-        var updatedTrips = trips.filter { $0.id != trip.id }
-        updatedTrips.append(trip)
-        return updatedTrips.sorted {
-            if $0.isUnassigned != $1.isUnassigned {
-                return $0.isUnassigned
-            }
-            if $0.isCurrent != $1.isCurrent {
-                return $0.isCurrent
-            }
-            return $0.startLocalDay > $1.startLocalDay
-        }
     }
 
     private func update(_ request: BlogItemUpdateRequest, sourceTrip: TripDisplay? = nil) {
@@ -1316,11 +1299,6 @@ struct TripDetailsEditor: View {
                                 TextEditor(text: $description)
                                     .scrollContentBackground(.hidden)
                                     .frame(minHeight: 120)
-                                    .padding(10)
-                                    .background(
-                                        Color(uiColor: .secondarySystemGroupedBackground),
-                                        in: .rect(cornerRadius: 16)
-                                    )
                                     .focused($focusedTextField, equals: .description)
                                     .overlay(alignment: .topLeading) {
                                         if description.isEmpty {
@@ -1329,8 +1307,14 @@ struct TripDetailsEditor: View {
                                                 .padding(.horizontal, 5)
                                                 .padding(.vertical, 8)
                                                 .allowsHitTesting(false)
+                                                .accessibilityHidden(true)
                                         }
                                     }
+                                    .padding(10)
+                                    .background(
+                                        Color(uiColor: .secondarySystemGroupedBackground),
+                                        in: .rect(cornerRadius: 16)
+                                    )
                                     .accessibilityLabel("Description")
                                     .accessibilityIdentifier("Trip description")
                                 JournalClearTextButton(

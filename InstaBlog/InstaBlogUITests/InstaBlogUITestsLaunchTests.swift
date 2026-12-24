@@ -5,6 +5,7 @@
 //  Created by Roger Nolan on 14/06/2026.
 //
 
+import UIKit
 import XCTest
 
 final class InstaBlogUITestsLaunchTests: XCTestCase {
@@ -20,6 +21,12 @@ final class InstaBlogUITestsLaunchTests: XCTestCase {
     @MainActor
     func testLaunch() throws {
         let app = XCUIApplication()
+        // XCTest can reuse this runner for editor tests after the landscape launch.
+        defer {
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                XCUIDevice.shared.orientation = .portrait
+            }
+        }
         app.launchArguments.append("-ui-testing-in-memory-database")
         app.launch()
 

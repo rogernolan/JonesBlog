@@ -66,8 +66,10 @@ nonisolated enum PostMapContent {
         let maxX = unwrapped.map(\.x).max()!
         let minY = unwrapped.map(\.y).min()!
         let maxY = unwrapped.map(\.y).max()!
-        let padding = pins.map { MKMapPointsPerMeterAtLatitude($0.latitude) * 5_000 }.max()!
-        let side = max(maxX - minX, maxY - minY) + padding * 2
+        let minimumPadding = pins.map { MKMapPointsPerMeterAtLatitude($0.latitude) * 5_000 }.max()!
+        let span = max(maxX - minX, maxY - minY)
+        // Keep marker heads inside the map even on long drives (about 56pt on a 300pt map).
+        let side = span + 2 * max(minimumPadding, span * 0.30)
         return MKMapRect(x: (minX + maxX - side) / 2, y: (minY + maxY - side) / 2,
                          width: side, height: side)
     }

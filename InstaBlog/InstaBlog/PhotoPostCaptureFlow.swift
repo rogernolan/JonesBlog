@@ -23,7 +23,7 @@ private enum PhotoPostCaptureStep {
 struct PhotoPostCaptureFlow: View {
     let journalService: JournalService?
     var startMode: PhotoPostCaptureStartMode = .camera
-    let onSave: (TripDisplay) -> Void
+    let onSave: () -> Void
     let trips: [TripDisplay]
     let onEntrySaved: (JournalTripPlacement) -> Void
 
@@ -41,7 +41,7 @@ struct PhotoPostCaptureFlow: View {
     init(
         journalService: JournalService?,
         startMode: PhotoPostCaptureStartMode = .camera,
-        onSave: @escaping (TripDisplay) -> Void,
+        onSave: @escaping () -> Void,
         trips: [TripDisplay] = [],
         onEntrySaved: @escaping (JournalTripPlacement) -> Void = { _ in }
     ) {
@@ -266,7 +266,7 @@ struct PhotoPostCaptureFlow: View {
         )
         Task {
             do {
-                let trip = try await Self.persistNewPost(
+                _ = try await Self.persistNewPost(
                     using: journalService,
                     blogText: request.blogText,
                     createdAt: createdAt,
@@ -275,11 +275,9 @@ struct PhotoPostCaptureFlow: View {
                     coordinate: coordinate,
                     showMap: request.showMap,
                     shouldEnrichWithCurrentWeather: shouldEnrichWithCurrentWeather,
-                    location: request.location
+                    location: request.location,
+                    onSave: onSave
                 )
-                if let trip {
-                    onSave(trip)
-                }
                 onEntrySaved(
                     JournalTripPlacement.resolve(
                         date: createdAt,
@@ -312,8 +310,9 @@ struct PhotoPostCaptureFlow: View {
         coordinate: CLLocationCoordinate2D?,
         showMap: Bool,
         shouldEnrichWithCurrentWeather: Bool,
-        location: String
-    ) async throws -> TripDisplay? {
+        location: String,
+        onSave: () -> Void = {}
+    ) async throws -> BlogItem.ID {
         let blogItemID = try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 do {
@@ -334,6 +333,8 @@ struct PhotoPostCaptureFlow: View {
             }
         }
 
+        // Reloading starts media transfer even for unassigned entries and trips with an end date.
+        onSave()
         Task {
             if shouldEnrichWithCurrentWeather {
                 await journalService.captureWeather(for: blogItemID)
@@ -348,16 +349,7 @@ struct PhotoPostCaptureFlow: View {
             }
         }
 
-        let trip: TripDisplay? = try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                do {
-                    continuation.resume(returning: try journalService.loadCurrentTrip())
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
-        }
-        return trip
+        return blogItemID
     }
 
     private static func uiTestingSeededDraft() -> PhotoPostDraft? {

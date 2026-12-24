@@ -14,9 +14,10 @@ nonisolated struct JournalChangeToken: Equatable {
     let photoItemUpdatedAt: Date?
     let mediaAssetCount: Int
     let mediaAssetUpdatedAt: Date?
+    let remoteOriginalCount: Int
 }
 
-enum JournalChangeObserver {
+nonisolated enum JournalChangeObserver {
     static func observe(
         database: any DatabaseWriter,
         blogID: Blog.ID
@@ -47,7 +48,12 @@ enum JournalChangeObserver {
             photoItemCount: photoItems.count,
             photoItemUpdatedAt: photoItems.updatedAt,
             mediaAssetCount: mediaAssets.count,
-            mediaAssetUpdatedAt: mediaAssets.updatedAt
+            mediaAssetUpdatedAt: mediaAssets.updatedAt,
+            remoteOriginalCount: try Int.fetchOne(
+                db,
+                sql: "SELECT COUNT(*) FROM mediaAssets WHERE blogID = ? AND cloudAssetIdentifier <> ''",
+                arguments: [blogID.uuidString.lowercased()]
+            ) ?? 0
         )
     }
 
@@ -64,7 +70,7 @@ enum JournalChangeObserver {
     }
 }
 
-private struct JournalTableRevision: FetchableRecord, Decodable {
+private nonisolated struct JournalTableRevision: FetchableRecord, Decodable {
     let count: Int
     let updatedAt: Date?
 }

@@ -6,6 +6,23 @@ import Testing
 
 @Suite("Database-backed journal", .serialized)
 struct JournalServiceTests {
+    @MainActor @Test func photoSaveRequestsMediaSyncWithoutAnOpenTrip() async throws {
+        let fixture = try JournalFixture()
+        #expect(try fixture.service.loadCurrentTrip() == nil)
+        var reloads = 0
+        for date in [fixture.now, fixture.date("2026-12-24T12:00:00Z")] {
+            let savedID = try await PhotoPostCaptureFlow.persistNewPost(
+                using: fixture.service, blogText: "Photo", createdAt: date, timeZoneIdentifier: "UTC",
+                photos: [fixture.photoDraft(byte: 1, date: date)], coordinate: nil,
+                showMap: false, shouldEnrichWithCurrentWeather: false, location: "",
+                onSave: { reloads += 1 }
+            )
+            let items = try fixture.service.loadTrips().flatMap(\.days).flatMap(\.blogItems)
+            #expect(items.first { $0.id == savedID }?.photos.count == 1)
+        }
+        #expect(reloads == 2)
+    }
+
     @MainActor @Test func photoCaptureSavePreservesShowMap() async throws {
         let fixture = try JournalFixture()
         let date = fixture.date("2027-01-14T14:30:00Z")

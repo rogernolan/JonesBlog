@@ -907,6 +907,11 @@ nonisolated enum JournalTripPlacement: Equatable, Sendable {
     case closedTrip(TripDisplay)
     case unassigned
 
+    func isCompleted(asOf todayLocalDay: String) -> Bool {
+        guard case .closedTrip(let trip) = self, let end = trip.endLocalDay else { return false }
+        return end < todayLocalDay
+    }
+
     var trip: TripDisplay? {
         switch self {
         case .openTrip(let trip), .closedTrip(let trip): trip
