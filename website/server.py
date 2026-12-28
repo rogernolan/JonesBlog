@@ -398,7 +398,7 @@ class Handler(BaseHTTPRequestHandler):
                     feed_link = f' <a href="{blog_path}">RSS feed</a>'
                     data = footer + feed_link.encode() + separator + tail
                 self.reply(200, data, "text/html; charset=utf-8")
-            elif match := re.fullmatch(f"/blogs/({UUID})/rss\.xml", path):
+            elif match := re.fullmatch(rf"/blogs/({UUID})/rss\.xml", path):
                 publication = self.server.publisher.current(match[1])
                 if publication["revision"] is None:
                     raise FileNotFoundError
