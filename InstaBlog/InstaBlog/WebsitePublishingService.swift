@@ -102,7 +102,7 @@ nonisolated struct WebsitePublishingService: Sendable {
         guard response.statusCode == 200 else {
             switch response.statusCode {
             case 401:
-                throw WebsitePublishingError.message("The publishing key was not accepted. Check Website publishing settings.")
+                throw WebsitePublishingError.message("The publishing key was not accepted. Check the key in Settings → Configure website.")
             case 409:
                 throw WebsitePublishingError.message("Another device changed the website. Tap Post again to refresh and retry.")
             case 413:

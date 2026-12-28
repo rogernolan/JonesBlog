@@ -99,7 +99,7 @@ struct WebsitePublishingSettingsView: View {
                 Text("Posting adds new entries and replaces changed entries. Entries already on the website are never automatically removed.")
             }
         }
-        .navigationTitle("Website publishing")
+        .navigationTitle("Configure website")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
