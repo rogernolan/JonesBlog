@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local InstaBlog publisher. Readers receive static HTML and image files."""
+"""InstaBlog publisher and public website."""
 
 import argparse
 import base64
@@ -13,10 +13,14 @@ from pathlib import Path
 import re
 import secrets
 import shutil
+from datetime import datetime, timezone
+from email.utils import formatdate
+from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock
 from urllib.parse import urlencode, urlsplit
 import uuid
+from xml.etree import ElementTree
 
 
 MAX_UPLOAD = 64 * 1024 * 1024
@@ -25,6 +29,9 @@ ASSET = r"[0-9a-f]{64}\.(?:jpg|png)"
 WEATHER_MARK = Path(__file__).with_name("apple-weather.png")
 MAP_PAGE = Path(__file__).with_name("map.html")
 MAP_LINK = re.compile(rb'(<p class="location"><a href=")https://maps\.apple\.com/(?:search|place)\?')
+ENTRY_TEXT = re.compile(r'<p class="text">(.*?)</p>', re.DOTALL)
+XML_INVALID = re.compile(r"[^\x09\x0a\x0d\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+HOST_PORT = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9.-]*|\[[0-9A-Fa-f:]+\])(?::[0-9]{1,5})?")
 CSS = """:root { color-scheme: light; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #222; background: #f5f4f0; }
 * { box-sizing: border-box; }
 body { margin: 0; }
@@ -102,6 +109,78 @@ def document(title, body):
             '<footer><img src="apple-weather.png" alt="Apple Weather">'
             '<a href="https://developer.apple.com/weatherkit/data-source-attribution/">Weather data sources</a>'
             f'</footer></main><script>{GALLERY_SCRIPT}</script></body></html>')
+
+
+class ExcerptParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.parts = []
+
+    def handle_data(self, data):
+        self.parts.append(data)
+
+    def handle_starttag(self, tag, attrs):
+        if tag in {"br", "div", "p", "article", "li"}:
+            self.parts.append(" ")
+
+    def handle_endtag(self, tag):
+        if tag in {"div", "p", "article", "li"}:
+            self.parts.append(" ")
+
+
+def excerpt(fragment):
+    # The app puts journal text in this paragraph. Older fragments can omit it.
+    text = ENTRY_TEXT.search(fragment)
+    parser = ExcerptParser()
+    parser.feed(text[1] if text else fragment)
+    parser.close()
+    summary = " ".join(XML_INVALID.sub("", "".join(parser.parts)).split())
+    return summary[:239].rstrip() + "…" if len(summary) > 240 else summary
+
+
+def ordered_entries(entries):
+    return sorted(entries.items(), key=lambda pair: (pair[1]["date"], pair[0]), reverse=True)
+
+
+def entry_fragment(entry_id, fragment):
+    anchor = f'entry-{entry_id}'
+    if f'id="{anchor}"' in fragment:
+        return fragment
+    return f'<span id="{anchor}"></span>{fragment}'
+
+
+def rss_document(publication, blog_url):
+    def field(parent, name, value, **attributes):
+        ElementTree.SubElement(parent, name, attributes).text = XML_INVALID.sub("", value)
+
+    rss = ElementTree.Element("rss", version="2.0")
+    channel = ElementTree.SubElement(rss, "channel")
+    field(channel, "title", publication["title"])
+    field(channel, "link", blog_url)
+    field(channel, "description", "Published journal entries.")
+    for entry_id, entry in ordered_entries(publication["entries"]):
+        item = ElementTree.SubElement(channel, "item")
+        date = datetime.fromtimestamp(entry["date"], timezone.utc)
+        summary = excerpt(entry["html"])
+        field(item, "title", f"Journal entry · {date:%Y-%m-%d}")
+        field(item, "guid", f"urn:uuid:{entry_id}", isPermaLink="false")
+        field(item, "link", f"{blog_url}#entry-{entry_id}")
+        field(item, "pubDate", formatdate(entry["date"], usegmt=True))
+        # RSS readers can interpret descriptions as HTML. Keep the excerpt as text.
+        field(item, "description", html.escape(summary or "Journal entry.", quote=False))
+    return ElementTree.tostring(rss, encoding="utf-8", xml_declaration=True)
+
+
+def public_origin(value):
+    try:
+        url = urlsplit(value)
+        if (url.scheme in {"http", "https"} and HOST_PORT.fullmatch(url.netloc)
+                and url.path in {"", "/"} and not url.query and not url.fragment
+                and url.port != 0):
+            return f"{url.scheme}://{url.netloc}"
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError("Expected an HTTP or HTTPS origin with no path, query, or credentials.")
 
 
 class PublishError(Exception):
@@ -196,8 +275,8 @@ class Publisher:
         snapshot = blog / "revisions" / revision
         snapshot.mkdir(parents=True)
         manifest = {"revision": revision, "title": title, "entries": entries}
-        body = "\n".join(value["html"] for _, value in sorted(
-            entries.items(), key=lambda pair: (pair[1]["date"], pair[0]), reverse=True))
+        body = "\n".join(entry_fragment(entry_id, value["html"])
+                         for entry_id, value in ordered_entries(entries))
         try:
             (snapshot / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
             (snapshot / "index.html").write_text(document(title, body), encoding="utf-8")
@@ -214,9 +293,10 @@ class Publisher:
 
 
 class PublishingServer(ThreadingHTTPServer):
-    def __init__(self, address, directory, key):
+    def __init__(self, address, directory, key, *, origin=None):
         self.publisher = Publisher(directory)
         self.key = key
+        self.origin = origin
         # Serialize writes so the revision check and page replacement stay atomic.
         self.publish_lock = Lock()
         super().__init__(address, Handler)
@@ -234,6 +314,19 @@ class Handler(BaseHTTPRequestHandler):
         super().setup()
         self.connection.settimeout(30)
 
+    def log_message(self, format, *args):
+        # The default request log includes untrusted URLs and malformed request lines.
+        pass
+
+    def blog_url(self, blog_id):
+        origin = self.server.origin
+        if origin is None:
+            try:
+                origin = public_origin("http://" + self.headers.get("Host", ""))
+            except argparse.ArgumentTypeError:
+                origin = f"http://localhost:{self.server.server_port}"
+        return f"{origin}/blogs/{blog_id}/"
+
     def reply(self, status, data, content_type="application/json", *, map_nonce=None):
         if content_type == "application/json":
             data = json.dumps(data).encode()
@@ -242,7 +335,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Cache-Control", "no-store" if content_type == "application/json" else "no-cache")
         self.send_header("X-Content-Type-Options", "nosniff")
         restrictions = "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
         if map_nonce:
@@ -255,7 +348,8 @@ class Handler(BaseHTTPRequestHandler):
                       "img-src 'self'; style-src 'unsafe-inline'")
         self.send_header("Content-Security-Policy", restrictions + policy)
         self.end_headers()
-        self.wfile.write(data)
+        if self.command != "HEAD":
+            self.wfile.write(data)
 
     def authorized(self):
         actual = self.headers.get("Authorization", "").encode()
@@ -263,6 +357,9 @@ class Handler(BaseHTTPRequestHandler):
             return True
         self.reply(401, {"error": "The publishing key was not accepted."})
         return False
+
+    def do_HEAD(self):
+        self.do_GET()
 
     def do_GET(self):
         path = urlsplit(self.path).path
@@ -293,7 +390,19 @@ class Handler(BaseHTTPRequestHandler):
                 data = (self.server.publisher.directory / match[1] / "current" / "index.html").read_bytes()
                 if MAP_LINK.search(data) and self.server.mapkit_token():
                     data = MAP_LINK.sub(rb'\g<1>/map?', data)
+                blog_path = f"/blogs/{match[1]}/rss.xml"
+                discovery = f'<link rel="alternate" type="application/rss+xml" title="RSS" href="{blog_path}">'
+                data = data.replace(b"</head>", discovery.encode() + b"</head>", 1)
+                footer, separator, tail = data.rpartition(b"</footer>")
+                if separator:
+                    feed_link = f' <a href="{blog_path}">RSS feed</a>'
+                    data = footer + feed_link.encode() + separator + tail
                 self.reply(200, data, "text/html; charset=utf-8")
+            elif match := re.fullmatch(f"/blogs/({UUID})/rss\.xml", path):
+                publication = self.server.publisher.current(match[1])
+                if publication["revision"] is None:
+                    raise FileNotFoundError
+                self.reply(200, rss_document(publication, self.blog_url(match[1])), "application/rss+xml; charset=utf-8")
             elif match := re.fullmatch(f"/blogs/({UUID})/assets/({ASSET})", path):
                 data = (self.server.publisher.directory / match[1] / "assets" / match[2]).read_bytes()
                 self.reply(200, data, "image/jpeg" if match[2].endswith(".jpg") else "image/png")
@@ -327,7 +436,7 @@ class Handler(BaseHTTPRequestHandler):
             logging.warning("Publish rejected: %s", error)
             self.reply(error.status, {"error": str(error)})
         except (ValueError, UnicodeError):
-            logging.exception("Invalid publishing request")
+            logging.warning("Invalid publishing request")
             self.reply(400, {"error": "Invalid publishing request."})
         except Exception:
             logging.exception("Publishing failed")
@@ -339,6 +448,7 @@ def main():
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--data", type=Path, default=Path(__file__).parent / ".local")
+    parser.add_argument("--public-origin", type=public_origin, help="Canonical public origin for RSS links")
     args = parser.parse_args()
     args.data.mkdir(parents=True, exist_ok=True)
     key_path = args.data / "publishing-key.txt"
@@ -349,7 +459,7 @@ def main():
     key = key_path.read_text().strip()
     if not key:
         parser.error("The publishing key file is empty.")
-    server = PublishingServer((args.host, args.port), args.data, key)
+    server = PublishingServer((args.host, args.port), args.data, key, origin=args.public_origin)
     print(f"InstaBlog server listening on {args.host}:{args.port}", flush=True)
     print(f"Publishing key: {key_path.resolve()} (paste its contents into Share → Website publishing)", flush=True)
     try:

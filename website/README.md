@@ -1,4 +1,6 @@
-# Local website publishing
+# Website publishing
+
+## Local development
 
 Run from the repository root with Python 3.9 or later. No packages are required:
 
@@ -35,7 +37,9 @@ Refresh the blog after adding the token. Location links on the local server will
 - `<blog-id>/current` is an atomically replaced symlink to the active revision. It switches the page and manifest together.
 - Old snapshots and assets are retained in this initial local implementation. Back up the data directory to retain the published website independently of iCloud.
 
-For ordinary static hosting, copy each blog's `current/index.html`, `current/apple-weather.png` and `assets/` into one directory. Do not copy the key or manifests into a public web root. Running the publisher remains necessary to accept new posts; readers only receive static HTML and images. The Apple Weather mark is the same bundled official attribution asset used in the app.
+The receiver serves a public RSS 2.0 feed at `/blogs/<blog-id>/rss.xml` and links to it from the blog page. It reads the same active revision as the website. Entries appear newest first with a short text excerpt and a link to the entry on the blog page. Each entry keeps its GUID and link when edited. Set `--public-origin https://jonesblog.hatbat.net` behind the home gateway so feed URLs use the public HTTPS address. Local development uses the request's host and port.
+
+For ordinary static hosting, copy each blog's `current/index.html`, `current/apple-weather.png` and `assets/` into one directory. Keep the key and manifests outside public web roots. The receiver handles new posts and serves the feed. The Apple Weather mark is the same bundled official attribution asset used in the app.
 
 Authenticated endpoints require `Authorization: Bearer <publishing-key>`:
 
@@ -44,6 +48,10 @@ Authenticated endpoints require `Authorization: Bearer <publishing-key>`:
 - Successful publication returns `{added, updated, unchanged}`. A stale revision returns HTTP 409; incorrect credentials return 401; requests larger than 64 MB return 413.
 
 The app fingerprints stable published content, including original photo hashes and map coordinates, not local file paths, sync state or relative dates. Images are resized to JPEG at up to 1280 pixels before uploading. A changed photo between comparison and rendering aborts the upload.
+
+## Home hosting
+
+Set the InstaBlog server address to `https://jonesblog.hatbat.net`. The same address serves the public pages and feeds. The receiver checks the bearer key for manifest reads and uploads. See `services/jonesblog/README.md` in the home server project for deployment and data recovery. [tob-lxc-setup](https://github.com/rogernolan/tob-lxc-setup)
 
 ## Tests
 
