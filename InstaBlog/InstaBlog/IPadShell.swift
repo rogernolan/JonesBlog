@@ -449,6 +449,7 @@ struct IPadShell: View {
                     DayPostShareView(
                         trips: trips,
                         recipientStore: recipientStore,
+                        blog: blog,
                         isLoadingTrips: isLoadingShareTrips,
                         embedsNavigationStack: false
                     )

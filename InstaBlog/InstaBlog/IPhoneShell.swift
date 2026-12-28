@@ -309,6 +309,7 @@ struct IPhoneShell: View {
         DayPostShareView(
             trips: trips,
             recipientStore: recipientStore,
+            blog: blog,
             isLoadingTrips: isLoadingShareTrips
         )
     }

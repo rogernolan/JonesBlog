@@ -82,6 +82,56 @@ nonisolated enum PostMapContent {
     }
 }
 
+struct BlogItemLocationMap: View {
+    let item: BlogItemDisplay
+    @Environment(\.dismiss) private var dismiss
+    @State private var resolvedPin: PostMapPin?
+    @State private var lookupFailed = false
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let pin = PostMapPin(item: item) ?? resolvedPin {
+                    Map(initialPosition: .region(MKCoordinateRegion(
+                        center: pin.coordinate, latitudinalMeters: 2_500, longitudinalMeters: 2_500
+                    ))) {
+                        Marker(pin.title, coordinate: pin.coordinate)
+                    }
+                } else if lookupFailed {
+                    ContentUnavailableView("Location unavailable", systemImage: "map",
+                                           description: Text("Couldn’t find this place on the map."))
+                } else {
+                    ProgressView("Finding location…")
+                }
+            }
+            .navigationTitle(item.location)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .task {
+            guard PostMapPin(item: item) == nil, resolvedPin == nil else { return }
+            let request = MKLocalSearch.Request()
+            request.naturalLanguageQuery = item.location
+            do {
+                let response = try await MKLocalSearch(request: request).start()
+                if let coordinate = response.mapItems.first?.location.coordinate {
+                    resolvedPin = PostMapPin(latitude: coordinate.latitude,
+                                             longitude: coordinate.longitude, title: item.location)
+                }
+                lookupFailed = resolvedPin == nil
+            } catch {
+                guard !Task.isCancelled else { return }
+                AppTelemetry.log("Unable to find journal location", category: "location", level: .error, error: error)
+                lookupFailed = true
+            }
+        }
+    }
+}
+
 struct PostMapView: View {
     let pins: [PostMapPin]
 

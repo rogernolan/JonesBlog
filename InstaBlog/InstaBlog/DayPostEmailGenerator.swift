@@ -192,7 +192,7 @@ nonisolated struct DayPostEmailGenerator: Sendable {
             )
             return nil
         }
-        guard let jpegData = resizedOpaqueJPEGData(from: sourceData) else {
+        guard let jpegData = Self.resizedOpaqueJPEGData(from: sourceData) else {
             // Never embed the full-size original: a photo that cannot be
             // downsampled is not usable in an email, and embedding tens of MB
             // of raw data spikes memory. Render the placeholder instead.
@@ -222,7 +222,7 @@ nonisolated struct DayPostEmailGenerator: Sendable {
         )
     }
 
-    private func resizedOpaqueJPEGData(
+    static func resizedOpaqueJPEGData(
         from imageData: Data,
         maxPixelSize: Int = 640,
         compressionQuality: Double = 0.68

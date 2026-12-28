@@ -491,6 +491,7 @@ struct BlogItemCard: View {
 
     @StateObject private var editorState = InlineEditorState()
     @State private var isEditingText = false
+    @State private var isShowingLocationMap = false
     @State private var editorHeight: CGFloat = InlineTextEditorMetrics.minHeight
     @FocusState private var isTextFocused: Bool
     @Environment(\.scenePhase) private var scenePhase
@@ -518,14 +519,23 @@ struct BlogItemCard: View {
                     }
                 }
             if !item.location.isEmpty {
-                Label(item.location, systemImage: "mappin.and.ellipse")
-                    .font(.footnote)
-                    .foregroundStyle(AppColors.locationGreen)
-                    .accessibilityIdentifier("Journal blog item location")
+                Button {
+                    isShowingLocationMap = true
+                } label: {
+                    Label(item.location, systemImage: "mappin.and.ellipse")
+                        .font(.footnote)
+                        .foregroundStyle(AppColors.locationGreen)
+                        .accessibilityIdentifier("Journal blog item location")
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens a map of this location")
             }
             if item.syncStatus == .failed {
                 SyncStatusIndicator(status: item.syncStatus).font(.caption)
             }
+        }
+        .sheet(isPresented: $isShowingLocationMap) {
+            BlogItemLocationMap(item: item)
         }
         .onChange(of: isTextFocused) { _, focused in
             if !focused && isEditingText {
