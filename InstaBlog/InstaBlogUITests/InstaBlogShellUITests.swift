@@ -186,6 +186,24 @@ final class InstaBlogShellUITests: InstaBlogUITestCase {
     }
 
     @MainActor
+    func testComposeButtonOpensEditorFromTripJournal() {
+        let app = makeApp()
+        app.launchArguments += ["-ui-testing-historical-trip", "-ui-testing-seed-photo-post-draft"]
+        app.launch()
+        openSeededTripJournal(in: app)
+
+        let composeButton = app.buttons["New BlogItem"]
+        XCTAssertTrue(composeButton.waitForExistence(timeout: uiLoadTimeout))
+        XCTAssertTrue(waitForPredicate(NSPredicate(format: "isHittable == true"), on: composeButton))
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            XCTAssertEqual(composeButton.frame.midX, app.frame.midX, accuracy: 1)
+        }
+
+        composeButton.tap()
+        XCTAssertTrue(app.textViews["BlogItem blog text"].waitForExistence(timeout: uiLoadTimeout))
+    }
+
+    @MainActor
     func testEmptyJournalShowsPlaceholderAndNewEntryAction() throws {
         let app = makeApp()
         app.launchArguments.append(contentsOf: [
