@@ -24,10 +24,10 @@ from xml.etree import ElementTree
 
 
 MAX_UPLOAD = 64 * 1024 * 1024
+MAX_HEADER_IMAGE = 4 * 1024 * 1024
 UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 ASSET = r"[0-9a-f]{64}\.(?:jpg|png)"
 WEATHER_MARK = Path(__file__).with_name("apple-weather.png")
-HEADER_PHOTO = Path(__file__).with_name("jones-parked.jpg")
 MAP_PAGE = Path(__file__).with_name("map.html")
 MAP_LINK = re.compile(rb'(<p class="location"><a href=")https://maps\.apple\.com/(?:search|place)\?')
 ENTRY_TEXT = re.compile(r'<p class="text">(.*?)</p>', re.DOTALL)
@@ -39,6 +39,7 @@ body { margin: 0; }
 main { --entry-padding: 24px; max-width: 1200px; margin: auto; padding: 0 20px 60px; }
 main > header { padding: 10px var(--entry-padding) 24px; border-bottom: 1px solid #adaaa3; }
 h1 { margin: 0 0 8px; text-align: center; color: #da781b; font-size: clamp(1.5rem, 4vh, 2rem); overflow-wrap: anywhere; }
+.gradient-header h1 { display: grid; place-items: center; min-height: clamp(140px, 24vw, 260px); padding: 24px; margin: 0; border-radius: 12px; color: white; background: linear-gradient(125deg, #17475a, #24345a 56%, #5f315d); }
 article { margin: 24px 0; padding: var(--entry-padding); border-radius: 18px; background: white; overflow-wrap: anywhere; }
 article + article { position: relative; }
 article + article::before { content: ''; position: absolute; top: -13px; inset-inline: 0; border-top: 1px solid #c8c5be; }
@@ -71,7 +72,7 @@ GALLERY_SCRIPT = Path(__file__).with_name("gallery.js").read_text(encoding="utf-
 GALLERY_SCRIPT_HASH = base64.b64encode(hashlib.sha256(GALLERY_SCRIPT.encode()).digest()).decode()
 
 
-def document(title, body):
+def document(title, body, header_image=None):
     # Older posts contain an escaped location label but no map link or coordinates.
     def link_location(match):
         label = match[1]
@@ -80,11 +81,15 @@ def document(title, body):
                 f'target="_blank" rel="noopener noreferrer">{label}</a></p>')
 
     body = re.sub(r'<p class="location">([^<]+)</p>', link_location, body)
+    heading = f'<h1>{html.escape(title)}</h1>'
+    if header_image:
+        header = f'<header>{heading}<img src="assets/{header_image}" alt=""></header>'
+    else:
+        header = f'<header class="gradient-header">{heading}</header>'
     return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             f'<title>{html.escape(title)}</title><style>{CSS}</style></head>'
-            f'<body><main><header><h1>{html.escape(title)}</h1>'
-            '<img src="jones-parked.jpg" width="1440" height="990" alt="Jones parked"></header>' + body +
+            f'<body><main>{header}' + body +
             '<footer><img src="apple-weather.png" alt="Apple Weather">'
             '<a href="https://developer.apple.com/weatherkit/data-source-attribution/">Weather data sources</a>'
             f'</footer></main><script>{GALLERY_SCRIPT}</script></body></html>')
@@ -169,10 +174,10 @@ class PublishError(Exception):
 
 
 def blog_page(manifest):
-    title = manifest["title"]
-    return document("Jones Blog" if title == "My Blog" else title,
+    return document(manifest["title"],
                     "\n".join(entry_fragment(entry_id, entry["html"])
-                              for entry_id, entry in ordered_entries(manifest["entries"])))
+                              for entry_id, entry in ordered_entries(manifest["entries"])),
+                    manifest.get("headerImage"))
 
 
 class Publisher:
@@ -189,6 +194,7 @@ class Publisher:
     def manifest(self, blog_id):
         current = self.current(blog_id)
         return {"revision": current["revision"], "title": current["title"],
+                "headerImage": current.get("headerImage"),
                 "entries": {key: value["fingerprint"] for key, value in current["entries"].items()}}
 
     def publish(self, blog_id, request):
@@ -204,6 +210,21 @@ class Publisher:
             raise PublishError(400, "Entries must be a list.")
         entries = dict(current["entries"])
         assets, seen = {}, set()
+        header_image = current.get("headerImage")
+        if "headerImage" in request:
+            encoded_header = request["headerImage"]
+            header_image = None
+            if encoded_header is not None:
+                if not isinstance(encoded_header, str) or len(encoded_header) > 4 * ((MAX_HEADER_IMAGE + 2) // 3):
+                    raise PublishError(400, "The header image must be a JPEG of at most 4 MB.")
+                try:
+                    image = base64.b64decode(encoded_header, validate=True)
+                except ValueError as error:
+                    raise PublishError(400, "Invalid header image encoding.") from error
+                if len(image) > MAX_HEADER_IMAGE or not image.startswith(b"\xff\xd8\xff"):
+                    raise PublishError(400, "The header image must be a JPEG of at most 4 MB.")
+                header_image = hashlib.sha256(image).hexdigest() + ".jpg"
+                assets[header_image] = image
         added = updated = unchanged = 0
         for entry in incoming:
             if not isinstance(entry, dict):
@@ -244,7 +265,8 @@ class Publisher:
             updated += previous is not None
             entries[entry_id] = {key: entry[key] for key in ("fingerprint", "date", "html")}
 
-        if not added and not updated and title == current["title"]:
+        if (not added and not updated and title == current["title"]
+                and header_image == current.get("headerImage")):
             return {"added": 0, "updated": 0, "unchanged": unchanged}
 
         blog = self.directory / blog_id
@@ -260,12 +282,11 @@ class Publisher:
         revision = uuid.uuid4().hex
         snapshot = blog / "revisions" / revision
         snapshot.mkdir(parents=True)
-        manifest = {"revision": revision, "title": title, "entries": entries}
+        manifest = {"revision": revision, "title": title, "headerImage": header_image, "entries": entries}
         try:
             (snapshot / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
             (snapshot / "index.html").write_text(blog_page(manifest), encoding="utf-8")
             shutil.copyfile(WEATHER_MARK, snapshot / "apple-weather.png")
-            shutil.copyfile(HEADER_PHOTO, snapshot / HEADER_PHOTO.name)
             # One pointer switches the HTML and manifest together. Interrupted uploads remain invisible.
             pointer = blog / "next"
             pointer.unlink(missing_ok=True)
@@ -368,9 +389,7 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 links = "".join(f'<p><a href="/blogs/{blog}/">{html.escape(title)}</a></p>'
                                 for blog, title in blogs)
-                self.reply(200, document("Jones Blog", links or "<p>No entries have been published yet.</p>"), "text/html; charset=utf-8")
-            elif re.fullmatch(f"(?:/blogs/{UUID})?/jones-parked[.]jpg", path):
-                self.reply(200, HEADER_PHOTO.read_bytes(), "image/jpeg")
+                self.reply(200, document("InstaBlog", links or "<p>No entries have been published yet.</p>"), "text/html; charset=utf-8")
             elif re.fullmatch(f"(?:/blogs/{UUID})?/apple-weather.png", path):
                 self.reply(200, WEATHER_MARK.read_bytes(), "image/png")
             elif path == "/map":
@@ -460,7 +479,7 @@ def main():
         parser.error("The publishing key file is empty.")
     server = PublishingServer((args.host, args.port), args.data, key, origin=args.public_origin)
     print(f"InstaBlog server listening on {args.host}:{args.port}", flush=True)
-    print(f"Publishing key: {key_path.resolve()} (paste its contents into Settings → Configure website)", flush=True)
+    print(f"Publishing key: {key_path.resolve()} (paste its contents into Settings → Configure web server)", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

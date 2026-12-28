@@ -236,22 +236,74 @@ class HTTPTests(unittest.TestCase):
             with urlopen(request, timeout=2) as response:
                 self.assertEqual(json.load(response)["entries"], {})
 
-    def test_home_opens_existing_blog_with_new_header_without_republishing(self):
+    def test_home_opens_existing_blog_with_default_header_without_republishing(self):
         with urlopen(self.url) as response:
             self.assertIn(b"No entries have been published yet", response.read())
         self.server.publisher.publish(BLOG, {"expectedRevision": None, "title": "My Blog", "entries": [entry()]})
-        snapshot = Path(self.temporary.name) / BLOG / "current" / "index.html"
+        current = Path(self.temporary.name) / BLOG / "current"
+        manifest = current / "manifest.json"
+        legacy = json.loads(manifest.read_text())
+        del legacy["headerImage"]
+        manifest.write_text(json.dumps(legacy))
+        snapshot = current / "index.html"
         snapshot.write_text("<h1>Old snapshot</h1>")
         with urlopen(self.url) as response:
             self.assertEqual(response.url, self.url + f"/blogs/{BLOG}/")
             page = response.read()
-            self.assertIn(b"<title>Jones Blog</title>", page)
-            self.assertIn(b'<h1>Jones Blog</h1><img src="jones-parked.jpg"', page)
+            self.assertIn(b"<title>My Blog</title>", page)
+            self.assertIn(b'<header class="gradient-header"><h1>My Blog</h1></header>', page)
+            self.assertIn(b"background: linear-gradient(", page)
             self.assertIn(b"<article>First</article>", page)
-        with urlopen(self.url + f"/blogs/{BLOG}/jones-parked.jpg") as response:
-            self.assertEqual(response.headers.get_content_type(), "image/jpeg")
-            self.assertTrue(response.read().startswith(b"\xff\xd8"))
+        with self.assertRaises(HTTPError) as removed:
+            urlopen(self.url + f"/blogs/{BLOG}/jones-parked.jpg")
+        self.assertEqual(removed.exception.code, 404)
         self.assertEqual(snapshot.read_text(), "<h1>Old snapshot</h1>")
+
+    def test_custom_header_can_be_set_retried_and_reset_independently_of_entries(self):
+        headers = {"Authorization": "Bearer test-publishing-key", "Content-Type": "application/json"}
+        endpoint = self.url + f"/api/blogs/{BLOG}"
+        blog_url = self.url + f"/blogs/{BLOG}/"
+        photo = b"\xff\xd8\xffheader-image"
+        filename = hashlib.sha256(photo).hexdigest() + ".jpg"
+
+        def manifest():
+            with urlopen(Request(endpoint + "/manifest", headers=headers)) as response:
+                return json.load(response)
+
+        def publish(current, **changes):
+            payload = {"expectedRevision": current["revision"], "title": "Our Blog", "entries": [], **changes}
+            with urlopen(Request(endpoint + "/publish", json.dumps(payload).encode(), headers)) as response:
+                return json.load(response)
+
+        publish(manifest(), entries=[entry()])
+        original = manifest()
+        encoded = base64.b64encode(photo).decode()
+        self.assertEqual(publish(original, headerImage=encoded), {"added": 0, "updated": 0, "unchanged": 0})
+        custom = manifest()
+        self.assertNotEqual(custom["revision"], original["revision"])
+        self.assertEqual(custom["headerImage"], filename)
+        with urlopen(blog_url) as response:
+            self.assertIn(f'<header><h1>Our Blog</h1><img src="assets/{filename}" alt=""></header>'.encode(),
+                          response.read())
+        with urlopen(blog_url + "assets/" + filename) as response:
+            self.assertEqual(response.headers.get_content_type(), "image/jpeg")
+            self.assertEqual(response.read(), photo)
+        publish(custom, headerImage=encoded)
+        self.assertEqual(manifest(), custom)
+        publish(custom, entries=[entry(SECOND, "Second")])  # An older app leaves the header alone.
+        current = manifest()
+        self.assertEqual(current["headerImage"], filename)
+        with self.assertRaises(HTTPError) as invalid:
+            publish(current, headerImage="invalid-image")
+        self.assertEqual(invalid.exception.code, 400)
+        self.assertEqual(manifest(), current)
+        publish(current, headerImage=None)
+        self.assertIsNone(manifest()["headerImage"])
+        with urlopen(blog_url) as response:
+            page = response.read()
+            self.assertIn(b'<header class="gradient-header"><h1>Our Blog</h1></header>', page)
+            self.assertIn(b"<article>First</article>", page)
+            self.assertIn(b"<article>Second</article>", page)
 
     def test_human_overlapping_selections_edits_retries_and_two_publishers(self):
         headers = {"Authorization": "Bearer test-publishing-key", "Content-Type": "application/json"}

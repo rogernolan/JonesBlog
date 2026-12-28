@@ -13,9 +13,11 @@ Keep this process running while posting. The Mac and iPhone/iPad must be on the 
 The server creates `website/.local/publishing-key.txt` on first start. This key and all published data are ignored by Git. The key file is readable only by its owner. Do not put it in source control or a URL.
 
 1. Find the Mac's name with `scutil --get LocalHostName`. Its address is `http://<name>.local:8765` (or use the Mac's local IP address).
-2. Open **Settings → Configure website** in InstaBlog. Enter that address and paste the contents of the key file into **Publishing key**. Save. The app stores these settings in the device's Keychain; configure each phone separately.
-3. Select a date range and tap **Generate post**, then **Post**. Allow local-network access if asked. If Post opens the settings screen, save the settings, return to the preview and tap Post again.
-4. **Open website** opens the published blog. On the Mac, `http://localhost:8765/` opens Jones Blog. If several blogs are published and there is no unique main blog, the home page lists them.
+2. Open **Settings → Configure web server** in InstaBlog. Enter that address and paste the contents of the key file into **Publishing key**. Save. The app stores these settings in the device's Keychain; configure each phone separately.
+3. Select a date range and tap **Generate post**, then **Post**. Allow local-network access if asked. **Post** appears once the server address and publishing key are saved.
+4. **Open website** opens the published blog. On the Mac, `http://localhost:8765/` opens the blog when there is a single published blog. If several blogs are published and there is no unique main blog, the home page lists them.
+
+The default website header is a gradient with the blog title. Open **Settings → Configure web server** and tap **Replace header image** to choose a photo. **Delete header image** restores the gradient. Save and post the blog to apply your change. Each device stores its own preference for each blog. A device without a saved header preference leaves the website’s current header in place.
 
 Click a gallery photo to open the enlarged viewer. Swipe, drag horizontally or use the arrow keys to move between photos. The browser supplies the window controls. The viewer fits the published images to the window.
 
@@ -41,12 +43,12 @@ Refresh the blog after adding the token. Location links on the local server will
 
 The receiver serves a public RSS 2.0 feed at `/blogs/<blog-id>/rss.xml` and links to it from the blog page. It reads the same active revision as the website. Entries appear newest first with a short text excerpt and a link to the entry on the blog page. Each entry keeps its GUID and link when edited. Set `--public-origin https://jonesblog.hatbat.net` behind the home gateway so feed URLs use the public HTTPS address. Local development uses the request's host and port.
 
-For ordinary static hosting, copy each blog's `current/index.html`, `current/apple-weather.png`, `current/jones-parked.jpg` when present, and `assets/` into one directory. The receiver applies the current design to older revisions immediately. Static exports use the design from the time of publication. Keep the key and manifests outside public web roots. The receiver handles new posts and serves the feed. The Apple Weather mark is the same bundled official attribution asset used in the app.
+For ordinary static hosting, copy each blog's `current/index.html`, `current/apple-weather.png`, and `assets/` into one directory. The receiver applies the current design to older revisions immediately. Static exports use the design from the time of publication. Keep the key and manifests outside public web roots. The receiver handles new posts and serves the feed. The Apple Weather mark is the same bundled official attribution asset used in the app.
 
 Authenticated endpoints require `Authorization: Bearer <publishing-key>`:
 
-- `GET /api/blogs/<blog-id>/manifest` returns `{revision, title, entries}`, where entries maps BlogItem UUIDs to content fingerprints. An unpublished blog has `revision: null`.
-- `POST /api/blogs/<blog-id>/publish` accepts `{expectedRevision, title, entries}`. Each entry has `id`, `fingerprint`, `date` (Unix seconds), `html` and `assets` (filename to base64 bytes). Only new/changed entries need sending. `expectedRevision` must be present, including when null.
+- `GET /api/blogs/<blog-id>/manifest` returns `{revision, title, entries, headerImage}`, where entries maps BlogItem UUIDs to content fingerprints. An unpublished blog has `revision: null`. The header image is its asset filename, or `null` for the gradient.
+- `POST /api/blogs/<blog-id>/publish` accepts `{expectedRevision, title, entries, headerImage}`. Each entry has `id`, `fingerprint`, `date` (Unix seconds), `html` and `assets` (filename to base64 bytes). Only new/changed entries need sending. `expectedRevision` must be present, including when null. Omit `headerImage` to keep the current header, send `null` for the gradient, or send a base64-encoded JPEG up to 4 MB.
 - Successful publication returns `{added, updated, unchanged}`. A stale revision returns HTTP 409; incorrect credentials return 401; requests larger than 64 MB return 413.
 
 The app fingerprints stable published content, including original photo hashes and map coordinates, not local file paths, sync state or relative dates. Images are resized to JPEG at up to 1280 pixels before uploading. A changed photo between comparison and rendering aborts the upload.
