@@ -558,6 +558,9 @@ struct BlogItemDetailView: View {
     @State private var activeOriginalLoadIDs: Set<UUID> = []
     @FocusState private var isBlogTextFocused: Bool
     @FocusState private var focusedPhotoCaptionID: UUID?
+    @State private var editorFrame = CGRect.zero
+    @State private var keyboardFrame = CGRect.null
+    @ScaledMetric(relativeTo: .body) private var photoCaptionAndRowSpacing: CGFloat = 64
 
     private var photoFilmstripContent: some View {
         // Keep the dragged cell mounted while its layout slot scrolls offscreen.
@@ -774,6 +777,11 @@ struct BlogItemDetailView: View {
                     }
                 }
             }
+            .onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .global)
+            } action: { frame in
+                editorFrame = frame
+            }
             .environment(\.defaultMinListRowHeight, 44)
             .listSectionSpacing(.compact)
             .scrollDismissesKeyboard(.interactively)
@@ -787,6 +795,9 @@ struct BlogItemDetailView: View {
             .onChange(of: isBlogTextFocused) { _, focused in
                 guard focused, focusedPhotoCaptionID == nil else { return }
                 scrollProxy.scrollTo("BlogItem blog text", anchor: .center)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { notification in
+                updateKeyboardFrame(from: notification)
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
                 Task { @MainActor in
@@ -1181,14 +1192,35 @@ struct BlogItemDetailView: View {
     private var detailPhotoSize: CGSize {
         let usesProductionSizeForUItest = ProcessInfo.processInfo.arguments
             .contains("-ui-testing-use-production-photo-size")
+        let size: CGSize
         if ProcessInfo.processInfo.arguments.contains("-ui-testing-seed-multi-photo-import"),
            !usesProductionSizeForUItest {
-            return CGSize(width: 110, height: 84)
+            size = CGSize(width: 110, height: 84)
+        } else if UIDevice.current.userInterfaceIdiom == .pad {
+            size = CGSize(width: 435, height: 330)
+        } else {
+            size = CGSize(width: 290, height: 220)
         }
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            return CGSize(width: 435, height: 330)
+
+        guard focusedPhotoCaptionID != nil, !editorFrame.isEmpty else { return size }
+
+        let keyboardOverlap = editorFrame.intersection(keyboardFrame)
+        let visibleHeight = keyboardOverlap.isEmpty ? editorFrame.height : keyboardOverlap.minY - editorFrame.minY
+        let photoHeight = max(44, visibleHeight - photoCaptionAndRowSpacing)
+        let scale = min(1, photoHeight / size.height)
+        return CGSize(width: size.width * scale, height: size.height * scale)
+    }
+
+    private func updateKeyboardFrame(from notification: Notification) {
+        guard let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect,
+              let scene = UIApplication.shared.connectedScenes
+                  .compactMap({ $0 as? UIWindowScene })
+                  .first(where: { $0.activationState == .foregroundActive && $0.keyWindow != nil }),
+              let window = scene.keyWindow else {
+            keyboardFrame = .null
+            return
         }
-        return CGSize(width: 290, height: 220)
+        keyboardFrame = window.convert(frame, from: scene.screen.coordinateSpace)
     }
 
     private func photoPosition(for id: UUID) -> Int {

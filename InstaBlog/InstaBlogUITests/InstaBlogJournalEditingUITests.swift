@@ -6,17 +6,17 @@ final class InstaBlogJournalEditingUITests: InstaBlogUITestCase {
     func testDetailUsesCelsiusDegreeLabelAndKeepsLocationFieldSnugToChevron() throws {
         let app = makeApp()
         app.launchArguments.append("-ui-testing-open-detail")
-        app.launch()
+        launchEditorTestApp(app)
 
         let location = app.textFields["BlogItem location"]
-        XCTAssertTrue(location.waitForExistence(timeout: uiLoadTimeout))
+        XCTAssertTrue(app.textViews["BlogItem blog text"].waitForExistence(timeout: uiLoadTimeout))
+        revealByScrolling(location, in: app)
         location.tap()
         location.typeText("A very long location name used to verify the detail row layout")
-        app.textViews["BlogItem blog text"].tap()
+        location.typeText("\n")
 
-        _ = revealTemperatureField(in: app)
         let temperatureLabel = app.staticTexts["Temperature °C"]
-        XCTAssertTrue(temperatureLabel.waitForExistence(timeout: uiLoadTimeout))
+        revealByScrolling(temperatureLabel, in: app)
 
         let chevron = app.buttons["Adjust location on map"]
         XCTAssertTrue(chevron.exists)
@@ -31,14 +31,13 @@ final class InstaBlogJournalEditingUITests: InstaBlogUITestCase {
     func testDetailClearButtonsOnlyAppearForFocusedFields() throws {
         let app = makeApp()
         app.launchArguments.append("-ui-testing-open-detail")
-        app.launch()
+        launchEditorTestApp(app)
 
         let blogText = app.textViews["BlogItem blog text"]
         let location = app.textFields["BlogItem location"]
         let clearPost = app.buttons["Clear post"]
         let clearLocation = app.buttons["Clear location"]
         XCTAssertTrue(blogText.waitForExistence(timeout: uiLoadTimeout))
-        XCTAssertTrue(location.exists)
         XCTAssertFalse(clearPost.isHittable)
         XCTAssertFalse(clearLocation.isHittable)
 
@@ -46,6 +45,8 @@ final class InstaBlogJournalEditingUITests: InstaBlogUITestCase {
         XCTAssertTrue(waitForPredicate(NSPredicate(format: "isHittable == true"), on: clearPost))
         XCTAssertFalse(clearLocation.isHittable)
 
+        revealByScrolling(location, in: app)
+        XCTAssertFalse(clearLocation.isHittable)
         location.tap()
         XCTAssertFalse(clearPost.isHittable)
         XCTAssertTrue(
@@ -261,7 +262,7 @@ final class InstaBlogJournalEditingUITests: InstaBlogUITestCase {
     func testEditingCaptionKeepsPhotoVisibleAboveLongPost() {
         let app = makeApp()
         app.launchArguments += ["-ui-testing-seed-photo-post-draft", "-ui-testing-open-compose"]
-        app.launch()
+        launchEditorTestApp(app)
         dismissComposeSetupPrompts()
 
         let body = app.textViews["BlogItem blog text"]
@@ -291,6 +292,9 @@ final class InstaBlogJournalEditingUITests: InstaBlogUITestCase {
         XCTAssertTrue(caption.isHittable)
         XCTAssertTrue(app.buttons["Remove photo"].firstMatch.isHittable)
         XCTAssertGreaterThanOrEqual(strip.frame.minY, app.navigationBars.firstMatch.frame.maxY - 1)
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.exists)
+        XCTAssertLessThanOrEqual(caption.frame.maxY, keyboard.frame.minY)
     }
 
     @MainActor
@@ -623,7 +627,7 @@ final class InstaBlogJournalEditingUITests: InstaBlogUITestCase {
     @MainActor
     func testAddBlogItemButtonOpensBlankDetail() throws {
         let app = makeApp()
-        app.launch()
+        launchEditorTestApp(app)
         openSeededTripJournal(in: app)
 
         let captionText = "Flamingos gathering in the late light."
@@ -654,7 +658,8 @@ final class InstaBlogJournalEditingUITests: InstaBlogUITestCase {
 
         card = journalCard(containing: captionText, in: app)
         let text = descendant(withAccessibilityIdentifier: "Journal blog item text", in: card)
-        tapScreenPoint(text.frame.center, in: app)
+        revealByScrolling(text, in: app)
+        text.tap()
         if UIDevice.current.userInterfaceIdiom == .pad {
             let inlineEditor = app.textViews["Journal blog item text editor"]
             XCTAssertTrue(inlineEditor.waitForExistence(timeout: uiLoadTimeout))
@@ -694,7 +699,7 @@ final class InstaBlogJournalEditingUITests: InstaBlogUITestCase {
 
         let locationField = app.textFields["BlogItem location"]
         let temperatureField = app.textFields["BlogItem temperature"]
-        XCTAssertTrue(locationField.exists)
+        revealByScrolling(locationField, in: app)
         XCTAssertTrue(temperatureField.exists)
         XCTAssertEqual(locationField.value as? String, locationField.placeholderValue)
         XCTAssertEqual(temperatureField.value as? String, "\u{2014}")
@@ -733,6 +738,33 @@ final class InstaBlogJournalEditingUITests: InstaBlogUITestCase {
             initialCardCount,
             "Expected cancelling a new item to delete it from the journal."
         )
+    }
+
+    @MainActor
+    private func launchEditorTestApp(_ app: XCUIApplication) {
+        let isIPad = UIDevice.current.userInterfaceIdiom == .pad
+        if isIPad {
+            XCUIDevice.shared.orientation = .landscapeLeft
+            addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+        }
+        app.launch()
+        if isIPad {
+            XCTAssertGreaterThan(app.frame.width, app.frame.height)
+        }
+    }
+
+    @MainActor
+    private func revealByScrolling(_ element: XCUIElement, in app: XCUIApplication) {
+        let keyboard = app.keyboards.firstMatch
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        for _ in 0..<5 where !element.isHittable {
+            let frame = app.frame
+            let visibleBottom = keyboard.exists ? min(frame.maxY, keyboard.frame.minY) : frame.maxY
+            let start = origin.withOffset(CGVector(dx: frame.width * 0.8, dy: (visibleBottom - frame.minY) * 0.85))
+            let end = origin.withOffset(CGVector(dx: frame.width * 0.8, dy: (visibleBottom - frame.minY) * 0.48))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
+        }
+        XCTAssertTrue(element.isHittable, "Expected \(element) to be reachable by scrolling.")
     }
 
     @MainActor
