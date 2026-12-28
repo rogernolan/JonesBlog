@@ -353,7 +353,16 @@ struct IPadShell: View {
     }
 
     private var shouldShowComposeButton: Bool {
-        primarySelection == .journal && journalPath.isEmpty
+        guard journalPath.isEmpty else { return false }
+
+        switch primarySelection {
+        case .journal:
+            return true
+        case .trips:
+            return selectedTrip != nil
+        case .share, .settings:
+            return false
+        }
     }
 
     private var tripsList: some View {
