@@ -13,7 +13,9 @@ The server creates `website/.local/publishing-key.txt` on first start. This key 
 1. Find the Mac's name with `scutil --get LocalHostName`. Its address is `http://<name>.local:8765` (or use the Mac's local IP address).
 2. Open **Settings → Configure website** in InstaBlog. Enter that address and paste the contents of the key file into **Publishing key**. Save. The app stores these settings in the device's Keychain; configure each phone separately.
 3. Select a date range and tap **Generate post**, then **Post**. Allow local-network access if asked. If Post opens the settings screen, save the settings, return to the preview and tap Post again.
-4. **Open website** opens the published blog. On the Mac, `http://localhost:8765/` lists published blogs.
+4. **Open website** opens the published blog. On the Mac, `http://localhost:8765/` opens Jones Blog. If several blogs are published and there is no unique main blog, the home page lists them.
+
+Click a gallery photo to open the enlarged viewer. Swipe, drag horizontally or use the arrow keys to move between photos. The browser supplies the window controls. The viewer fits the published images to the window.
 
 The website shows entries newest first. Copy and Email retain their existing oldest-first format. Posting is manual: editing or deleting an entry in the app never changes the website until Post is used. Deleted entries are not automatically unpublished. Selecting fewer dates does not remove older published entries.
 
@@ -35,7 +37,7 @@ Refresh the blog after adding the token. Location links on the local server will
 - `<blog-id>/current` is an atomically replaced symlink to the active revision. It switches the page and manifest together.
 - Old snapshots and assets are retained in this initial local implementation. Back up the data directory to retain the published website independently of iCloud.
 
-For ordinary static hosting, copy each blog's `current/index.html`, `current/apple-weather.png` and `assets/` into one directory. Do not copy the key or manifests into a public web root. Running the publisher remains necessary to accept new posts; readers only receive static HTML and images. The Apple Weather mark is the same bundled official attribution asset used in the app.
+For ordinary static hosting, copy each blog's `current/index.html`, `current/apple-weather.png`, `current/jones-parked.jpg` and `assets/` into one directory. The local server applies the current design to older revisions immediately. Static exports use the design from the time of publication. Do not copy the key or manifests into a public web root. Running the publisher remains necessary to accept new posts; readers only receive HTML and images. The Apple Weather mark is the same bundled official attribution asset used in the app.
 
 Authenticated endpoints require `Authorization: Bearer <publishing-key>`:
 

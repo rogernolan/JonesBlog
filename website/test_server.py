@@ -139,6 +139,23 @@ class HTTPTests(unittest.TestCase):
             with urlopen(request, timeout=2) as response:
                 self.assertEqual(json.load(response)["entries"], {})
 
+    def test_home_opens_existing_blog_with_new_header_without_republishing(self):
+        with urlopen(self.url) as response:
+            self.assertIn(b"No entries have been published yet", response.read())
+        self.server.publisher.publish(BLOG, {"expectedRevision": None, "title": "My Blog", "entries": [entry()]})
+        snapshot = Path(self.temporary.name) / BLOG / "current" / "index.html"
+        snapshot.write_text("<h1>Old snapshot</h1>")
+        with urlopen(self.url) as response:
+            self.assertEqual(response.url, self.url + f"/blogs/{BLOG}/")
+            page = response.read()
+            self.assertIn(b"<title>Jones Blog</title>", page)
+            self.assertIn(b'<h1>Jones Blog</h1><img src="jones-parked.jpg"', page)
+            self.assertIn(b"<article>First</article>", page)
+        with urlopen(self.url + f"/blogs/{BLOG}/jones-parked.jpg") as response:
+            self.assertEqual(response.headers.get_content_type(), "image/jpeg")
+            self.assertTrue(response.read().startswith(b"\xff\xd8"))
+        self.assertEqual(snapshot.read_text(), "<h1>Old snapshot</h1>")
+
     def test_human_overlapping_selections_edits_retries_and_two_publishers(self):
         headers = {"Authorization": "Bearer test-publishing-key", "Content-Type": "application/json"}
         endpoint = self.url + f"/api/blogs/{BLOG}"

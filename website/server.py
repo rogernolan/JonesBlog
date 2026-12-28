@@ -23,19 +23,24 @@ MAX_UPLOAD = 64 * 1024 * 1024
 UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 ASSET = r"[0-9a-f]{64}\.(?:jpg|png)"
 WEATHER_MARK = Path(__file__).with_name("apple-weather.png")
+HEADER_PHOTO = Path(__file__).with_name("jones-parked.jpg")
 MAP_PAGE = Path(__file__).with_name("map.html")
 MAP_LINK = re.compile(rb'(<p class="location"><a href=")https://maps\.apple\.com/(?:search|place)\?')
 CSS = """:root { color-scheme: light; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #222; background: #f5f4f0; }
 * { box-sizing: border-box; }
 body { margin: 0; }
-main { max-width: 760px; margin: auto; padding: 32px 20px 60px; }
-h1 { font-size: 2rem; overflow-wrap: anywhere; }
-article { margin: 24px 0; padding: 24px; border-radius: 18px; background: white; overflow-wrap: anywhere; }
+main { --entry-padding: 24px; max-width: 1200px; margin: auto; padding: 0 20px 60px; }
+main > header { padding: 10px var(--entry-padding) 24px; border-bottom: 1px solid #adaaa3; }
+h1 { margin: 0 0 8px; text-align: center; color: #da781b; font-size: clamp(1.5rem, 4vh, 2rem); overflow-wrap: anywhere; }
+article { margin: 24px 0; padding: var(--entry-padding); border-radius: 18px; background: white; overflow-wrap: anywhere; }
+article + article { position: relative; }
+article + article::before { content: ''; position: absolute; top: -13px; inset-inline: 0; border-top: 1px solid #c8c5be; }
 .photos { display: flex; align-items: flex-start; gap: 12px; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; }
 .photos > figure { flex: 0 0 min(300px, calc(100% - 44px)); min-width: 0; margin: 0; }
 .photos > figure:only-child { flex-basis: 100%; }
 .photos > figure:not(:only-child) > img { aspect-ratio: 4 / 3; object-fit: cover; }
 .photos.can-drag > figure { cursor: grab; }
+.photos img { cursor: zoom-in; }
 .photos.dragging, .photos.dragging > figure { cursor: grabbing; user-select: none; }
 img { display: block; width: 100%; height: auto; border-radius: 12px; }
 figcaption { display: inline-block; margin: 8px 0; padding: 5px 10px; background: #efede9; border-radius: 12px; }
@@ -45,44 +50,17 @@ figcaption { display: inline-block; margin: 8px 0; padding: 5px 10px; background
 .map { margin-top: 12px; }
 footer { font-size: .8rem; color: #626262; }
 footer img { width: 110px; height: 20px; border-radius: 0; margin-bottom: 8px; }
-@media (max-width: 480px) { main { padding: 20px 12px 40px; } article { padding: 16px; } }
+.gallery-page { height: 100dvh; display: flex; flex-direction: column; background: #171717; }
+.gallery-page h1 { margin: 0; padding: 8px; color: white; font-size: 1.125rem; }
+.viewer { flex: 1; min-height: 0; display: flex; overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior: contain; }
+.viewer figure { margin: 0; flex: none; width: 100%; height: 100%; scroll-snap-align: center; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.viewer img { min-height: 0; height: 100%; object-fit: contain; border-radius: 0; }
+.viewer.dragging { scroll-snap-type: none; user-select: none; cursor: grabbing; }
+.viewer figcaption { flex: none; max-width: 100%; }
+@media (max-width: 480px) { main { --entry-padding: 16px; padding: 0 12px 40px; } }
 """
 
-GALLERY_SCRIPT = """
-for (const strip of document.querySelectorAll('.photos')) {
-    if (strip.children.length < 2) continue;
-
-    strip.setAttribute('role', 'group');
-    strip.setAttribute('aria-label', 'Photo gallery');
-    new ResizeObserver(() => {
-        const overflows = strip.scrollWidth > strip.clientWidth;
-        strip.classList.toggle('can-drag', overflows);
-        strip.tabIndex = overflows ? 0 : -1;
-    }).observe(strip);
-
-    let drag;
-    strip.addEventListener('pointerdown', event => {
-        if (event.pointerType !== 'mouse' || event.button !== 0
-            || !event.target.closest('figure') || strip.scrollWidth <= strip.clientWidth) return;
-
-        event.preventDefault();
-        drag = { id: event.pointerId, x: event.clientX, left: strip.scrollLeft };
-        strip.setPointerCapture(drag.id);
-        strip.classList.add('dragging');
-    });
-    strip.addEventListener('pointermove', event => {
-        if (drag?.id === event.pointerId) {
-            strip.scrollLeft = drag.left + drag.x - event.clientX;
-        }
-    });
-    strip.addEventListener('lostpointercapture', event => {
-        if (drag?.id === event.pointerId) {
-            drag = undefined;
-            strip.classList.remove('dragging');
-        }
-    });
-}
-"""
+GALLERY_SCRIPT = Path(__file__).with_name("gallery.js").read_text(encoding="utf-8")
 GALLERY_SCRIPT_HASH = base64.b64encode(hashlib.sha256(GALLERY_SCRIPT.encode()).digest()).decode()
 
 
@@ -98,7 +76,8 @@ def document(title, body):
     return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             f'<title>{html.escape(title)}</title><style>{CSS}</style></head>'
-            f'<body><main><h1>{html.escape(title)}</h1>{body}'
+            f'<body><main><header><h1>{html.escape(title)}</h1>'
+            '<img src="jones-parked.jpg" width="1440" height="990" alt="Jones parked"></header>' + body +
             '<footer><img src="apple-weather.png" alt="Apple Weather">'
             '<a href="https://developer.apple.com/weatherkit/data-source-attribution/">Weather data sources</a>'
             f'</footer></main><script>{GALLERY_SCRIPT}</script></body></html>')
@@ -108,6 +87,13 @@ class PublishError(Exception):
     def __init__(self, status, message):
         self.status = status
         super().__init__(message)
+
+
+def blog_page(manifest):
+    entries = sorted(manifest["entries"].items(), key=lambda pair: (pair[1]["date"], pair[0]), reverse=True)
+    title = manifest["title"]
+    return document("Jones Blog" if title == "My Blog" else title,
+                    "\n".join(entry["html"] for _, entry in entries))
 
 
 class Publisher:
@@ -196,12 +182,11 @@ class Publisher:
         snapshot = blog / "revisions" / revision
         snapshot.mkdir(parents=True)
         manifest = {"revision": revision, "title": title, "entries": entries}
-        body = "\n".join(value["html"] for _, value in sorted(
-            entries.items(), key=lambda pair: (pair[1]["date"], pair[0]), reverse=True))
         try:
             (snapshot / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-            (snapshot / "index.html").write_text(document(title, body), encoding="utf-8")
+            (snapshot / "index.html").write_text(blog_page(manifest), encoding="utf-8")
             shutil.copyfile(WEATHER_MARK, snapshot / "apple-weather.png")
+            shutil.copyfile(HEADER_PHOTO, snapshot / HEADER_PHOTO.name)
             # One pointer switches the HTML and manifest together. Interrupted uploads remain invisible.
             pointer = blog / "next"
             pointer.unlink(missing_ok=True)
@@ -271,13 +256,24 @@ class Handler(BaseHTTPRequestHandler):
                 if self.authorized():
                     self.reply(200, self.server.publisher.manifest(match[1]))
             elif path == "/":
-                links = []
+                blogs = []
                 for blog in sorted(self.server.publisher.directory.iterdir()):
                     if re.fullmatch(UUID, blog.name):
                         title = self.server.publisher.current(blog.name)["title"]
                         if title:
-                            links.append(f'<p><a href="/blogs/{blog.name}/">{html.escape(title)}</a></p>')
-                self.reply(200, document("InstaBlog", "".join(links) or "<p>No entries have been published yet.</p>"), "text/html; charset=utf-8")
+                            blogs.append((blog.name, title))
+                primary = blogs if len(blogs) == 1 else [
+                    (blog, title) for blog, title in blogs if title in ("My Blog", "Jones Blog")]
+                if len(primary) == 1:
+                    self.send_response(302)
+                    self.send_header("Location", f"/blogs/{primary[0][0]}/")
+                    self.end_headers()
+                    return
+                links = "".join(f'<p><a href="/blogs/{blog}/">{html.escape(title)}</a></p>'
+                                for blog, title in blogs)
+                self.reply(200, document("Jones Blog", links or "<p>No entries have been published yet.</p>"), "text/html; charset=utf-8")
+            elif re.fullmatch(f"(?:/blogs/{UUID})?/jones-parked[.]jpg", path):
+                self.reply(200, HEADER_PHOTO.read_bytes(), "image/jpeg")
             elif re.fullmatch(f"(?:/blogs/{UUID})?/apple-weather.png", path):
                 self.reply(200, WEATHER_MARK.read_bytes(), "image/png")
             elif path == "/map":
@@ -290,7 +286,10 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     self.reply(503, {"error": "Apple Maps has not been configured on this server."})
             elif match := re.fullmatch(f"/blogs/({UUID})/(?:index.html)?", path):
-                data = (self.server.publisher.directory / match[1] / "current" / "index.html").read_bytes()
+                manifest = self.server.publisher.current(match[1])
+                if manifest["revision"] is None:
+                    raise FileNotFoundError
+                data = blog_page(manifest).encode()
                 if MAP_LINK.search(data) and self.server.mapkit_token():
                     data = MAP_LINK.sub(rb'\g<1>/map?', data)
                 self.reply(200, data, "text/html; charset=utf-8")
