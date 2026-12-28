@@ -107,7 +107,7 @@ struct DayPostShareView: View {
                     generatePost()
                 } label: {
                     HStack(spacing: 12) {
-                        JournalDetailRowIcon(systemName: "envelope")
+                        JournalDetailRowIcon(systemName: "doc.richtext")
                         Text(
                             isLoadingTrips ? "Loading trips…" :
                                 (isGenerating ? "Generating post" : "Generate post")
@@ -130,14 +130,6 @@ struct DayPostShareView: View {
                 .disabled(isLoadingTrips || isRangeInvalid || isGenerating || selectedEntryCount == 0)
                 .opacity(isLoadingTrips || isRangeInvalid || isGenerating || selectedEntryCount == 0 ? 0.45 : 1)
                 .accessibilityIdentifier("Generate shared post")
-            }
-
-            Section {
-                NavigationLink {
-                    WebsitePublishingSettingsView()
-                } label: {
-                    Label("Website publishing", systemImage: "globe")
-                }
             }
 
             if let store = recipientStore {

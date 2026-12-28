@@ -240,6 +240,17 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    NavigationLink {
+                        WebsitePublishingSettingsView()
+                    } label: {
+                        HStack(spacing: 12) {
+                            JournalDetailRowIcon(systemName: "globe")
+                            Text("Configure website")
+                        }
+                    }
+                }
+
+                Section {
                     if let journalService {
                         NavigationLink {
                             DeletedEntriesView(journalService: journalService)
