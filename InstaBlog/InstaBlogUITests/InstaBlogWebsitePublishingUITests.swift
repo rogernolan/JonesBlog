@@ -8,13 +8,14 @@ final class InstaBlogWebsitePublishingUITests: InstaBlogUITestCase {
         }
         let app = makeApp()
         app.launchArguments.append(contentsOf: [
-            "-ui-testing-seed-website-publishing", "-ui-testing-open-tab=share",
+            "-ui-testing-seed-website-publishing", "-ui-testing-open-tab=settings",
             "-ui-testing-reference-date", "2026-06-20T12:00:00Z"
         ])
         app.launch()
-        let settings = app.buttons["Website publishing"]
+        let settings = app.buttons["Configure website"]
         XCTAssertTrue(settings.waitForExistence(timeout: uiLoadTimeout))
         settings.tap()
+        XCTAssertTrue(app.navigationBars["Configure website"].waitForExistence(timeout: uiLoadTimeout))
         let address = app.textFields["Website server address"]
         XCTAssertTrue(address.waitForExistence(timeout: uiLoadTimeout))
         address.tap()
@@ -35,8 +36,14 @@ final class InstaBlogWebsitePublishingUITests: InstaBlogUITestCase {
             notNow.tap()
             XCTAssertTrue(waitForPredicate(NSPredicate(format: "exists == false"), on: notNow))
         }
+        if app.buttons["Show menu"].exists {
+            app.buttons["Show menu"].tap()
+        }
+        app.buttons["Share"].tap()
         let generate = app.buttons["Generate shared post"]
         XCTAssertTrue(generate.waitForExistence(timeout: uiLoadTimeout))
+        XCTAssertFalse(app.buttons["Configure website"].exists)
+        XCTAssertFalse(app.buttons["Website publishing"].exists)
         generate.tap()
         let post = app.buttons["Post to website"]
         XCTAssertTrue(post.waitForExistence(timeout: uiLoadTimeout))

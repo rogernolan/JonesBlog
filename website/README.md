@@ -11,7 +11,7 @@ Keep this process running while posting. The Mac and iPhone/iPad must be on the 
 The server creates `website/.local/publishing-key.txt` on first start. This key and all published data are ignored by Git. The key file is readable only by its owner. Do not put it in source control or a URL.
 
 1. Find the Mac's name with `scutil --get LocalHostName`. Its address is `http://<name>.local:8765` (or use the Mac's local IP address).
-2. Open **Share → Website publishing** in InstaBlog. Enter that address and paste the contents of the key file into **Publishing key**. Save. The app stores these settings in the device's Keychain; configure each phone separately.
+2. Open **Settings → Configure website** in InstaBlog. Enter that address and paste the contents of the key file into **Publishing key**. Save. The app stores these settings in the device's Keychain; configure each phone separately.
 3. Select a date range and tap **Generate post**, then **Post**. Allow local-network access if asked. If Post opens the settings screen, save the settings, return to the preview and tap Post again.
 4. **Open website** opens the published blog. On the Mac, `http://localhost:8765/` lists published blogs.
 

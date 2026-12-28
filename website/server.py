@@ -351,7 +351,7 @@ def main():
         parser.error("The publishing key file is empty.")
     server = PublishingServer((args.host, args.port), args.data, key)
     print(f"InstaBlog server listening on {args.host}:{args.port}", flush=True)
-    print(f"Publishing key: {key_path.resolve()} (paste its contents into Share → Website publishing)", flush=True)
+    print(f"Publishing key: {key_path.resolve()} (paste its contents into Settings → Configure website)", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
