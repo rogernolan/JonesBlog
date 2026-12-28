@@ -343,6 +343,28 @@ nonisolated enum DevelopmentSampleData {
         )
     }()
 
+    // The email fixture intentionally has a missing photo; publishing must refuse that fixture.
+    static let websitePublishingUITestSeed: FirstRunSeed = {
+        let source = shareEmailUITestSeed
+        return FirstRunSeed(
+            primaryBloggerDisplayName: source.primaryBloggerDisplayName,
+            additionalBloggerDisplayNames: source.additionalBloggerDisplayNames,
+            tripTitle: source.tripTitle, tripDescription: source.tripDescription,
+            startLocalDay: "2026-06-19", endLocalDay: source.endLocalDay,
+            items: [-1, 0].flatMap { offset in source.items.map {
+                FirstRunBlogItemSeed(
+                    authorDisplayName: $0.authorDisplayName,
+                    date: Calendar.current.date(byAdding: .day, value: offset, to: $0.date)!,
+                    timeZoneIdentifier: $0.timeZoneIdentifier,
+                    localDay: offset == 0 ? $0.localDay : "2026-06-19",
+                    blogText: $0.blogText, locationName: $0.locationName, countryCode: $0.countryCode,
+                    weatherTemperatureCelsius: $0.weatherTemperatureCelsius,
+                    weatherConditionCode: $0.weatherConditionCode, photoFilenames: []
+                )
+            }}
+        )
+    }()
+
     // Preview-only values mirror the first-run SQLiteData seed.
     static let currentTrip = TripDisplay(
         title: "Provence by Train",

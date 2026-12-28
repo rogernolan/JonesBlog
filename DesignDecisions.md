@@ -93,7 +93,7 @@ SwiftData was not chosen as the default because its strongest path is simple CRU
 
 Core Data with CloudKit remains a viable fallback if SQLiteData becomes unsuitable, but it would add more object-context complexity and is less pleasant for a new SwiftUI app.
 
-Hosted services such as Firebase, Supabase, or a custom server are not part of the v1 default architecture.
+Hosted services such as Firebase and Supabase are not part of the storage architecture. The optional local website publisher described below receives explicitly selected content; it does not replace SQLiteData or CloudKit.
 
 ### Storage Locations
 
@@ -128,6 +128,20 @@ The `InstaBlog Live` Xcode scheme checks that CloudKit Development and Productio
 All three App IDs use `iCloud.com.jonesthevan.blog.InstaBlog`. A fresh side-by-side installation has independent local-only and CloudKit-backed SQLite databases. At launch, a valid CloudKit-delivered Blog cached in the CloudKit-backed database is selected immediately unless the local-only store has unadopted entries for that root; those entries keep the local journal selected only until the arrival/adoption workflow has attempted their structured copy and switched to the cached root. A Blog row alone is insufficient: its SyncEngine metadata must prove that the root was written by CloudKit. When no valid cached root exists, bootstrap opens the permanent local-only journal immediately and does not start CloudKit synchronization or attach CloudKit metadata to that database. This protects offline first use—including a device awaiting an accepted share—from accidental upload. A later connectivity-driven sync, remote-root detection, local-content adoption, and workspace switch are handled by the arrival/adoption workflow. The future user-initiated promotion of a standalone journal to a new CloudKit journal is tracked separately. Explicit sharing and media synchronization requests use one serialized gate so they cannot concurrently submit the same structured CloudKit records.
 
 On connectivity, the arrival workflow explicitly synchronizes the separate CloudKit-backed store. A valid CloudKit-delivered root is detected silently; only then does the app announce the download. It keeps the local journal visible while it attempts every local Blogger, BlogItem, PhotoItem, and MediaAsset copy with fresh UUIDs using a local idempotency ledger. Local trips, lists, and subscribers are not copied. The app then switches to the received root without modifying its title, trips, lists, subscribers, or existing entries, whether the structured copy succeeded or reported failures. Any failure is captured with individual record details, shown in an apology modal, and leaves the original local journal intact for recovery while the CloudKit download continues in the background. Structured entries are displayed as soon as the workspace switches; original media files copy and synchronize afterwards and do not block the structured journal.
+
+### Manual Static Website Publishing (#97)
+
+Website publishing is a deliberate action from the generated-post preview. It adds or replaces individual BlogItems on a local Mac server; it never automatically unpublishes entries. Copy and Email keep their existing rendering and chronological ordering. The website uses absolute dates and orders all previously published entries newest first by entry date, with UUID as a deterministic tie-breaker.
+
+The app retains the selected Blog and entries with the generated preview, compares their stable content fingerprints against the server manifest, then renders/uploads only changed entries. Fingerprints include visible metadata, text, ordered photo captions and original-image hashes, map pins and a rendering version. They exclude device-local paths, sync status and relative dates. Unavailable photos or failed image/map rendering fail the publication rather than replacing complete entries with placeholders.
+
+Published location labels open a map in a separate tab or window. The link uses the entry’s saved coordinates when available and a place-name search otherwise. The link is included in the content fingerprint. Older publications that only stored the label can use a name search until their entries are posted again. A MapKit JS token enables the local server’s browser map page for current and future posts; permanent deployments should restrict it to their domain. The stored static HTML uses direct Apple Maps links for export and for servers without a token.
+
+The local Python standard-library server is the authority for publication state, keyed by Blog UUID and BlogItem UUID. A revision precondition prevents a stale client from overwriting a concurrent publication; the user can retry after refreshing that state. Each upload preserves existing entries outside the submitted set. Immutable content-addressed images are written first, then one symlink atomically switches the complete static page and manifest together. A lost response is safe to retry. Historical snapshots/assets are retained for the initial local implementation.
+
+The server requires a generated publishing key for API reads/writes. The app stores its server URL and key in the device-only Keychain. Local-network access is explained in Info.plist; HTTP is restricted by the app to local addresses, and other addresses require HTTPS. The initial server is for a trusted LAN only, with no port forwarding or internet hosting. Published pages are readable by devices that can reach it; there is no reader account system.
+
+No new CloudKit tables or dependencies are required. PublishEvent remains email-specific. The server and its data/key stay outside the app target; local data and credentials are ignored by Git. See `website/README.md` for setup, protocol and backup details.
 
 ### Cross-Environment Blog Archive
 

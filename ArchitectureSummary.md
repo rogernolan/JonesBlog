@@ -128,7 +128,7 @@ Image loading may prefer a durable local file when available, but must fall back
 
 ##Publishing
 
-V1 publishing means manual email composition only.
+Publishing is manual: native email composition and optional local website publishing.
 
 * Generate simple HTML email.
 * Use native Apple mail composition.
@@ -136,7 +136,7 @@ V1 publishing means manual email composition only.
 * Do not add a third-party mail provider or SMTP service.
 * If mail composition is unavailable, show a clear in-app message.
 
-Website publishing is future work and out of scope for v1.
+Website publishing (#97) is an optional manual action from the generated-post preview. The app compares per-entry fingerprints with a local Mac server, uploads changed HTML/images, and receives added/updated/unchanged counts. The server preserves published entries and atomically rebuilds a static page, newest first. It does not replace CloudKit storage and never automatically unpublishes content. See `website/README.md` for setup.
 
 ##Dependency Policy
 

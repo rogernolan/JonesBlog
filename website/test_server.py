@@ -1,0 +1,241 @@
+import base64
+import hashlib
+import json
+from pathlib import Path
+import socket
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+from concurrent.futures import ThreadPoolExecutor
+
+from server import Publisher, PublishingServer, PublishError, document
+
+
+BLOG = "00000000-0000-0000-0000-000000000001"
+FIRST = "00000000-0000-0000-0000-000000000002"
+SECOND = "00000000-0000-0000-0000-000000000003"
+
+
+def entry(identifier=FIRST, text="First", date=1):
+    return {"id": identifier, "fingerprint": hashlib.sha256(text.encode()).hexdigest(),
+            "date": date, "html": f"<article>{text}</article>", "assets": {}}
+
+
+class PublisherTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.publisher = Publisher(self.temporary.name)
+
+    def test_existing_location_labels_become_safe_map_links(self):
+        page = document("Our Blog", '<p class="location">Harbour &amp; &lt;Pier&gt;</p>')
+        self.assertIn('href="https://maps.apple.com/search?query=Harbour+%26+%3CPier%3E"', page)
+        self.assertIn('target="_blank" rel="noopener noreferrer">Harbour &amp; &lt;Pier&gt;</a>', page)
+
+    def post(self, entries, title="Our Blog"):
+        return self.publisher.publish(BLOG, {
+            "expectedRevision": self.publisher.manifest(BLOG)["revision"],
+            "title": title, "entries": entries})
+
+    def page(self):
+        return (Path(self.temporary.name) / BLOG / "current" / "index.html").read_text()
+
+    def test_new_unchanged_changed_and_subset_preserves_history(self):
+        self.assertEqual(self.post([entry(), entry(SECOND, "Second", 2)]),
+                         {"added": 2, "updated": 0, "unchanged": 0})
+        revision = self.publisher.manifest(BLOG)["revision"]
+        self.assertLess(self.page().index("Second"), self.page().index("First"))
+        self.assertEqual(self.post([entry()])["unchanged"], 1)
+        self.assertEqual(self.publisher.manifest(BLOG)["revision"], revision)
+        self.assertEqual(self.post([entry(text="Edited", date=3)])["updated"], 1)
+        self.assertNotIn("First", self.page())
+        self.assertLess(self.page().index("Edited"), self.page().index("Second"))
+        self.post([])
+        self.assertIn("Second", self.page())
+
+    def test_second_client_must_refresh_stale_manifest(self):
+        stale_revision = self.publisher.manifest(BLOG)["revision"]
+        self.post([entry()])
+        with self.assertRaises(PublishError) as error:
+            self.publisher.publish(BLOG, {"expectedRevision": stale_revision,
+                                          "title": "Our Blog", "entries": [entry(SECOND)]})
+        self.assertEqual(error.exception.status, 409)
+        self.assertEqual(len(self.publisher.manifest(BLOG)["entries"]), 1)
+        self.post([entry(SECOND)])
+        self.assertEqual(len(self.publisher.manifest(BLOG)["entries"]), 2)
+
+    def test_failed_snapshot_does_not_change_page_or_manifest(self):
+        self.post([entry()])
+        previous_page = self.page()
+        previous_manifest = self.publisher.manifest(BLOG)
+        with patch("server.os.replace", side_effect=OSError("Disk full")):
+            with self.assertRaises(OSError):
+                self.post([entry(text="Edited")])
+        self.assertEqual(self.page(), previous_page)
+        self.assertEqual(self.publisher.manifest(BLOG), previous_manifest)
+        self.post([entry(text="Edited")])
+        self.assertIn("Edited", self.page())
+
+    def test_invalid_batch_never_partially_publishes(self):
+        self.post([entry()])
+        invalid = entry(SECOND)
+        invalid["assets"] = {"../../outside.jpg": "abc"}
+        with self.assertRaises(PublishError):
+            self.post([entry(text="Edited"), invalid])
+        self.assertIn("First", self.page())
+        self.assertNotIn("Edited", self.page())
+
+    def test_images_are_verified_and_kept_after_update(self):
+        data = b"\xff\xd8\xfftest-image"
+        name = hashlib.sha256(data).hexdigest() + ".jpg"
+        photo = entry()
+        photo["html"] = f'<article><img src="assets/{name}" alt="Coast"></article>'
+        photo["assets"] = {name: base64.b64encode(data).decode()}
+        self.post([photo])
+        asset_path = Path(self.temporary.name) / BLOG / "assets" / name
+        self.assertEqual(asset_path.read_bytes(), data)
+        bad = entry(text="New photo")
+        bad["assets"] = {name: base64.b64encode(b"wrong").decode()}
+        with self.assertRaises(PublishError):
+            self.post([bad])
+        self.assertEqual(asset_path.read_bytes(), data)
+        self.assertIn(name, self.page())
+
+    def test_missing_image_is_rejected(self):
+        post = entry()
+        post["html"] = '<img src="assets/' + "a" * 64 + '.jpg">'
+        with self.assertRaises(PublishError):
+            self.post([post])
+        self.assertIsNone(self.publisher.manifest(BLOG)["revision"])
+
+    def test_restart_recovers_manifest_and_titles_are_escaped(self):
+        self.post([entry()], title="A <script> & B")
+        restarted = Publisher(self.temporary.name)
+        self.assertEqual(restarted.manifest(BLOG), self.publisher.manifest(BLOG))
+        self.assertIn("A &lt;script&gt; &amp; B", self.page())
+
+
+class HTTPTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.server = PublishingServer(("127.0.0.1", 0), self.temporary.name, "test-publishing-key")
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join()
+        self.temporary.cleanup()
+
+    def test_idle_connection_does_not_block_publishing_manifest(self):
+        with socket.create_connection(self.server.server_address, timeout=2):
+            request = Request(self.url + f"/api/blogs/{BLOG}/manifest",
+                              headers={"Authorization": "Bearer test-publishing-key"})
+            with urlopen(request, timeout=2) as response:
+                self.assertEqual(json.load(response)["entries"], {})
+
+    def test_human_overlapping_selections_edits_retries_and_two_publishers(self):
+        headers = {"Authorization": "Bearer test-publishing-key", "Content-Type": "application/json"}
+        endpoint = self.url + f"/api/blogs/{BLOG}"
+
+        def manifest():
+            with urlopen(Request(endpoint + "/manifest", headers=headers), timeout=5) as response:
+                return json.load(response)
+
+        def publish(entries, revision):
+            payload = {"expectedRevision": revision, "title": "Our Blog", "entries": entries}
+            request = Request(endpoint + "/publish", json.dumps(payload).encode(), headers)
+            try:
+                with urlopen(request, timeout=5) as response:
+                    return response.status, json.load(response)
+            except HTTPError as error:
+                return error.code, json.load(error)
+
+        third = "00000000-0000-0000-0000-000000000004"
+        fourth = "00000000-0000-0000-0000-000000000005"
+        fifth = "00000000-0000-0000-0000-000000000006"
+        a, b, c = entry(text="Entry A", date=1), entry(SECOND, "Entry B", 2), entry(third, "Entry C", 3)
+        self.assertEqual(publish([a, b], None), (200, {"added": 2, "updated": 0, "unchanged": 0}))
+        self.assertEqual(publish([b, c], manifest()["revision"]),
+                         (200, {"added": 1, "updated": 0, "unchanged": 1}))
+        edited_b = entry(SECOND, "Edited B", 2)
+        self.assertEqual(publish([edited_b, c], manifest()["revision"]),
+                         (200, {"added": 0, "updated": 1, "unchanged": 1}))
+        revision = manifest()["revision"]
+        self.assertEqual(publish([edited_b, c], revision),
+                         (200, {"added": 0, "updated": 0, "unchanged": 2}))
+        self.assertEqual(publish([c], revision),
+                         (200, {"added": 0, "updated": 0, "unchanged": 1}))
+        self.assertEqual(manifest()["revision"], revision)
+        with urlopen(self.url + f"/blogs/{BLOG}/", timeout=5) as response:
+            page = response.read().decode()
+        self.assertEqual(page.count("<article>"), 3)
+        self.assertNotIn("Entry B", page)
+        self.assertLess(page.index("Entry C"), page.index("Edited B"))
+        self.assertLess(page.index("Edited B"), page.index("Entry A"))
+
+        # Both authors read the same revision before posting overlapping entries.
+        selections = [[c, entry(fourth, "Entry D", 4)], [c, entry(fifth, "Entry E", 5)]]
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(executor.map(lambda selected: publish(selected, revision), selections))
+        self.assertEqual(sorted(status for status, _ in results), [200, 409])
+        stale = next(selected for selected, result in zip(selections, results) if result[0] == 409)
+        self.assertEqual(publish(stale, manifest()["revision"]),
+                         (200, {"added": 1, "updated": 0, "unchanged": 1}))
+        self.assertEqual(len(manifest()["entries"]), 5)
+
+    def test_configured_web_maps_preserve_saved_coordinates_and_legacy_search(self):
+        coordinate_link = ('<p class="location"><a href="https://maps.apple.com/place?'
+                           'coordinate=51.25,0.75&amp;name=Coast" target="_blank">Coast</a></p>')
+        post = entry()
+        post["html"] = coordinate_link + '<p class="location">Harbour &amp; Pier</p>'
+        self.server.publisher.publish(BLOG, {"expectedRevision": None, "title": "Our Blog", "entries": [post]})
+        blog_url = self.url + f"/blogs/{BLOG}/"
+        with urlopen(blog_url) as response:
+            self.assertIn(b"https://maps.apple.com/place?", response.read())
+        with self.assertRaises(HTTPError) as error:
+            urlopen(self.url + "/map?query=Coast")
+        self.assertEqual(error.exception.code, 503)
+
+        (Path(self.temporary.name) / "mapkit-token.txt").write_text("test.mapkit.token")
+        with urlopen(blog_url) as response:
+            page = response.read()
+            self.assertIn(b'href="/map?coordinate=51.25,0.75&amp;name=Coast" target="_blank"', page)
+            self.assertIn(b'href="/map?query=Harbour+%26+Pier" target="_blank"', page)
+            self.assertNotIn(b"test.mapkit.token", page)
+            self.assertNotIn("apple-mapkit.com", response.headers["Content-Security-Policy"])
+        with urlopen(self.url + "/map?query=Coast") as response:
+            page = response.read().decode()
+            self.assertIn('data-token="test.mapkit.token"', page)
+            nonce = page.split('nonce="', 1)[1].split('"', 1)[0]
+            self.assertIn(f"'nonce-{nonce}'", response.headers["Content-Security-Policy"])
+
+    def test_authenticated_publish_static_read_and_private_files(self):
+        manifest_url = self.url + f"/api/blogs/{BLOG}/manifest"
+        with self.assertRaises(HTTPError) as error:
+            urlopen(manifest_url)
+        self.assertEqual(error.exception.code, 401)
+        headers = {"Authorization": "Bearer test-publishing-key", "Content-Type": "application/json"}
+        request = Request(manifest_url, headers=headers)
+        with urlopen(request) as response:
+            manifest = json.load(response)
+        payload = {"expectedRevision": manifest["revision"], "title": "Our Blog", "entries": [entry()]}
+        request = Request(self.url + f"/api/blogs/{BLOG}/publish", json.dumps(payload).encode(), headers)
+        with urlopen(request) as response:
+            self.assertEqual(json.load(response)["added"], 1)
+        with urlopen(self.url + f"/blogs/{BLOG}/") as response:
+            self.assertIn(b"First", response.read())
+            self.assertIn("default-src 'none'", response.headers["Content-Security-Policy"])
+        for path in (f"/blogs/{BLOG}/current/manifest.json", "/publishing-key.txt", "/../server.py"):
+            with self.assertRaises(HTTPError) as error:
+                urlopen(self.url + path)
+            self.assertEqual(error.exception.code, 404)
+
+
+if __name__ == "__main__":
+    unittest.main()

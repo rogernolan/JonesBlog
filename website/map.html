@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Location · InstaBlog</title>
+    <style nonce="__NONCE__">
+        :root { font-family: system-ui, sans-serif; color-scheme: light dark; }
+        body { margin: 0; display: flex; flex-direction: column; height: 100dvh; }
+        h1 { margin: .6em 1rem; font-size: 1.25rem; overflow-wrap: anywhere; }
+        p { margin: 1rem; }
+        #map { flex: 1; min-height: 0; }
+    </style>
+</head>
+<body>
+    <h1 id="location">Location</h1>
+    <p id="status" role="status">Loading Apple Maps…</p>
+    <div id="map" aria-label="Map of the location" hidden></div>
+    <script nonce="__NONCE__">
+        const params = new URLSearchParams(location.search);
+        const query = params.get('query')?.trim();
+        const title = params.get('name')?.trim() || query || 'Location';
+        const status = document.getElementById('status');
+        const mapElement = document.getElementById('map');
+        document.getElementById('location').textContent = title;
+        document.title = title + ' · InstaBlog';
+
+        function showError(message) {
+            status.textContent = message;
+            status.hidden = false;
+            mapElement.hidden = true;
+        }
+
+        const loadingTimeout = setTimeout(() => {
+            showError('Apple Maps is taking too long to load. Refresh to try again.');
+        }, 15000);
+
+        async function initMapKit() {
+            mapkit.addEventListener('error', () => {
+                clearTimeout(loadingTimeout);
+                showError('Apple Maps could not load. Refresh to try again.');
+            });
+            try {
+                const parts = params.get('coordinate')?.split(',') || [];
+                const [latitude, longitude] = parts.map(Number);
+                let coordinate;
+                if (parts.length === 2 && parts.every(part => part.trim())
+                    && Math.abs(latitude) <= 85 && Math.abs(longitude) <= 180) {
+                    coordinate = new mapkit.Coordinate(latitude, longitude);
+                } else if (query) {
+                    const result = await new mapkit.Search().search(query);
+                    coordinate = result.places[0]?.coordinate;
+                }
+                if (!coordinate) {
+                    showError('Couldn’t find this location on the map.');
+                    return;
+                }
+                mapElement.hidden = false;
+                const map = new mapkit.Map(mapElement);
+                map.region = new mapkit.CoordinateRegion(coordinate, new mapkit.CoordinateSpan(0.025, 0.025));
+                map.addAnnotation(new mapkit.MarkerAnnotation(coordinate, { title }));
+                status.hidden = true;
+            } catch {
+                showError('Apple Maps could not load this location. Refresh to try again.');
+            } finally {
+                clearTimeout(loadingTimeout);
+            }
+        }
+    </script>
+    <script nonce="__NONCE__" src="https://cdn.apple-mapkit.com/mk/6/mapkit.core.js"
+            crossorigin="anonymous" async data-callback="initMapKit"
+            data-libraries="services,full-map" data-token="__MAPKIT_TOKEN__"></script>
+</body>
+</html>

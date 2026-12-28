@@ -14,6 +14,7 @@ private enum DayPostShareRangeMode: String, CaseIterable, Identifiable {
 struct DayPostShareView: View {
     let trips: [TripDisplay]
     var recipientStore: EmailRecipientStore? = nil
+    var blog: Blog? = nil
     var isLoadingTrips = false
     var embedsNavigationStack = true
     var onOpenSidebar: (() -> Void)?
@@ -23,6 +24,7 @@ struct DayPostShareView: View {
     @State private var endDate = Calendar.current.startOfDay(for: Date())
     @State private var isUpdatingPreset = false
     @State private var draft: DayPostEmailDraft?
+    @State private var websiteSelection: WebsitePublicationSelection?
     @State private var draftBccRecipients: [String] = []
     @State private var draftBccLoadFailed = false
     @State private var isGenerating = false
@@ -130,6 +132,14 @@ struct DayPostShareView: View {
                 .accessibilityIdentifier("Generate shared post")
             }
 
+            Section {
+                NavigationLink {
+                    WebsitePublishingSettingsView()
+                } label: {
+                    Label("Website publishing", systemImage: "globe")
+                }
+            }
+
             if let store = recipientStore {
                 Section {
                     NavigationLink {
@@ -175,6 +185,7 @@ struct DayPostShareView: View {
             if let draft {
                 DayPostEmailPreviewView(
                     draft: draft,
+                    websiteSelection: websiteSelection,
                     recipientStore: recipientStore,
                     initialBccRecipients: draftBccRecipients,
                     initialBccLoadFailed: draftBccLoadFailed
@@ -310,6 +321,7 @@ struct DayPostShareView: View {
         guard !isLoadingTrips, !isRangeInvalid, !isGenerating else { return }
 
         let selectedTrips = trips
+        let selectedBlog = blog
         let selectedStartDate = startDate
         let selectedEndDate = endDate
         isGenerating = true
@@ -337,6 +349,9 @@ struct DayPostShareView: View {
                 let bcc = await loadRecipientsForSharing()
                 draftBccRecipients = bcc.addresses
                 draftBccLoadFailed = bcc.failed
+                websiteSelection = selectedBlog.map {
+                    WebsitePublicationSelection(blogID: $0.id, title: $0.title, days: days)
+                }
                 draft = generatedDraft
             } catch {
                 AppTelemetry.log("Unable to render maps for email", category: "sharing.email", level: .error, error: error)
@@ -414,20 +429,29 @@ private struct ShareCalendarPopover: View {
 
 private struct DayPostEmailPreviewView: View {
     let draft: DayPostEmailDraft
+    let websiteSelection: WebsitePublicationSelection?
     let recipientStore: EmailRecipientStore?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @State private var bccRecipients: [String]
     @State private var bccLoadFailed: Bool
     @State private var isShowingMailComposer = false
     @State private var isShowingMailUnavailableAlert = false
+    @State private var isShowingWebsiteSettings = false
+    @State private var isPublishing = false
+    @State private var publishingError: String?
+    @State private var publishResult: WebsitePublishResult?
+    @State private var publishedURL: URL?
 
     init(
         draft: DayPostEmailDraft,
+        websiteSelection: WebsitePublicationSelection?,
         recipientStore: EmailRecipientStore?,
         initialBccRecipients: [String],
         initialBccLoadFailed: Bool
     ) {
         self.draft = draft
+        self.websiteSelection = websiteSelection
         self.recipientStore = recipientStore
         _bccRecipients = State(initialValue: initialBccRecipients)
         _bccLoadFailed = State(initialValue: initialBccLoadFailed)
@@ -436,6 +460,14 @@ private struct DayPostEmailPreviewView: View {
     var body: some View {
         NavigationStack {
             DayPostHTMLPreview(html: draft.previewHTML)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    Text(bccSummary)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
+                        .background(.background)
+                }
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
@@ -445,23 +477,23 @@ private struct DayPostEmailPreviewView: View {
                             Text("Cancel")
                                 .foregroundStyle(AppColors.controlTint)
                         }
-                    }
-
-                    ToolbarItem(placement: .principal) {
-                        VStack(spacing: 2) {
-                            Text("Preview")
-                                .font(.headline)
-                                .foregroundStyle(.primary)
-                            Text(bccSummary)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                        .offset(x: 8)
+                        .disabled(isPublishing)
                     }
 
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("Copy", action: copyPost)
                             .foregroundStyle(AppColors.controlTint)
+                    }
+
+                    ToolbarSpacer(.fixed, placement: .topBarTrailing)
+
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(isPublishing ? "Posting…" : "Post") {
+                            Task { await publishWebsite() }
+                        }
+                        .foregroundStyle(AppColors.controlTint)
+                        .disabled(isPublishing || websiteSelection == nil)
+                        .accessibilityIdentifier("Post to website")
                     }
 
                     ToolbarSpacer(.fixed, placement: .topBarTrailing)
@@ -478,13 +510,57 @@ private struct DayPostEmailPreviewView: View {
                     }
                 }
         }
+        .interactiveDismissDisabled(isPublishing)
         .sheet(isPresented: $isShowingMailComposer) {
             DayPostMailComposer(draft: draft, bccRecipients: bccRecipients)
         }
+        .sheet(isPresented: $isShowingWebsiteSettings) {
+            NavigationStack {
+                WebsitePublishingSettingsView()
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Cancel") { isShowingWebsiteSettings = false }
+                        }
+                    }
+            }
+        }
+        .alert("Unable to post", isPresented: Binding(
+            get: { publishingError != nil }, set: { if !$0 { publishingError = nil } }
+        )) {
+            Button("OK") { publishingError = nil }
+        } message: { Text(publishingError ?? "") }
+        .alert("Website updated", isPresented: Binding(
+            get: { publishResult != nil }, set: { if !$0 { publishResult = nil } }
+        )) {
+            Button("Open website") {
+                if let publishedURL { openURL(publishedURL) }
+                publishResult = nil
+            }
+            Button("Done", role: .cancel) { publishResult = nil }
+        } message: { Text(publishResult?.message ?? "") }
         .alert("Email is unavailable", isPresented: $isShowingMailUnavailableAlert) {
             Button("OK", role: .cancel) {}
         } message: {
             Text("Set up Mail on this device to send the generated journal post.")
+        }
+    }
+
+    private func publishWebsite() async {
+        guard !isPublishing, let websiteSelection else { return }
+        isPublishing = true
+        defer { isPublishing = false }
+        do {
+            guard let configuration = try WebsitePublishingConfigurationStore.load() else {
+                isShowingWebsiteSettings = true
+                return
+            }
+            let service = WebsitePublishingService(configuration: configuration)
+            let result = try await service.publish(websiteSelection)
+            publishedURL = service.websiteURL(for: websiteSelection.blogID)
+            publishResult = result
+        } catch {
+            AppTelemetry.log("Website publishing failed", category: "publishing", level: .error, error: error)
+            publishingError = error.localizedDescription
         }
     }
 
