@@ -260,6 +260,7 @@ struct ContentView: View {
     var body: some View {
         ZStack {
             shell
+                .environment(\.publicationJournal, journalService)
                 .id(workspace.blog.id)
                 .allowsHitTesting(
                     !shareAcceptanceCoordinator.presentation.blocksShell && blockingLoadFailure == nil

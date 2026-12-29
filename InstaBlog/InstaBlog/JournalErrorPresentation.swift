@@ -127,7 +127,9 @@ final class JournalActionErrorState {
             error: error,
             data: ["action": action.logName]
         )
-        modal = action.failureNotice
+        modal = error is WebsitePublishingError
+            ? JournalNotice(title: "Website update", message: error.localizedDescription)
+            : action.failureNotice
     }
 
     func reportRefreshFailure(_ error: any Error, after action: JournalUserAction) {

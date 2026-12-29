@@ -338,6 +338,8 @@ nonisolated struct PhotoItemDisplay: Identifiable, Hashable, Sendable {
 }
 
 nonisolated struct BlogItemDisplay: Identifiable, Hashable, Sendable {
+    var isPublished = false
+    var publicationUnconfirmed = false
     let id: UUID
     var author: String
     var lastEditor: String?

@@ -311,7 +311,7 @@ struct JournalView: View {
         switch destination {
         case .blogItem(let item):
             BlogItemDetailView(
-                item: item,
+                item: trip.journalItem(withID: item.id) ?? item,
                 trips: trips,
                 currentLocationProvider: currentLocationProvider,
                 reverseGeocodeProvider: reverseGeocodeProvider,
@@ -464,7 +464,16 @@ struct JournalView: View {
     @State private var firstVisibleDayID: DayPostDisplay.ID?
 }
 
+extension EnvironmentValues {
+    @Entry var publicationJournal: JournalService? = nil
+}
+
 struct BlogItemDetailView: View {
+    @Environment(\.publicationJournal) private var publicationJournal
+    @State private var confirmedPublication: Bool?
+    @State private var changingPublication = false
+    @State private var publicationFailure: String?
+    @State private var retryAction: WebsitePublishingService.EntryAction?
     private struct EditablePhoto: Identifiable {
         let id: UUID
         var existing: PhotoItemDisplay?
@@ -550,6 +559,23 @@ struct BlogItemDetailView: View {
     @State private var lastPersistedDraft: JournalEditorDraft?
 
     private let photoLiftAnimation = Animation.easeInOut(duration: 0.1)
+
+    private func changePublication(_ action: WebsitePublishingService.EntryAction, using journal: JournalService) {
+        guard !changingPublication else { return }
+        changingPublication = true
+        Task {
+            defer { changingPublication = false }
+            do {
+                confirmedPublication = try await journal.changePublication(id: originalItem.id, action: action)
+                retryAction = nil
+                publicationFailure = nil
+            } catch {
+                AppTelemetry.log("Entry website update failed", category: "publishing", level: .error, error: error)
+                publicationFailure = (action == .withdraw ? "Still published. " : "") + error.localizedDescription
+                retryAction = action == .publish ? .check : action
+            }
+        }
+    }
     private let photoReflowAnimation = Animation.spring(
         response: 0.2,
         dampingFraction: 0.82,
@@ -730,6 +756,20 @@ struct BlogItemDetailView: View {
                 .id("BlogItem blog text")
 
                 Section("Details") {
+                    if !isNewItem, let publicationJournal {
+                        Toggle("Publish to web", isOn: Binding(
+                            get: { confirmedPublication ?? originalItem.isPublished },
+                            set: { changePublication($0 ? .publish : .withdraw, using: publicationJournal) }
+                        ))
+                        if let publicationFailure { Text(publicationFailure).font(.footnote) }
+                        if let retryAction {
+                            Button(retryAction == .check ? "Check website status" : "Retry website update") {
+                                changePublication(retryAction, using: publicationJournal)
+                            }
+                        } else if originalItem.publicationUnconfirmed && confirmedPublication == nil {
+                            Button("Retry website update") { changePublication(.edit, using: publicationJournal) }
+                        }
+                    }
                     if let placement = datePlacement {
                         datePlacementWarning(placement)
                     }
@@ -813,6 +853,9 @@ struct BlogItemDetailView: View {
             }
         }
         .navigationTitle(location.isEmpty ? "Post" : location)
+        .disabled(changingPublication)
+        .onChange(of: originalItem.isPublished) { _, value in confirmedPublication = value }
+        .interactiveDismissDisabled(changingPublication)
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
         .tint(AppColors.controlTint)

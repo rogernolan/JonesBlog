@@ -530,6 +530,14 @@ struct BlogItemCard: View {
                 .buttonStyle(.plain)
                 .accessibilityHint("Opens a map of this location")
             }
+            if item.publicationUnconfirmed {
+                Label("Website status unconfirmed", systemImage: "icloud.slash").font(.caption)
+            } else if !item.isPublished {
+                Image(systemName: "lock.fill")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(AppColors.alertRed)
+                    .accessibilityLabel("Private")
+            }
             if item.syncStatus == .failed {
                 SyncStatusIndicator(status: item.syncStatus).font(.caption)
             }

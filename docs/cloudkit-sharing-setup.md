@@ -26,6 +26,8 @@ Do not change the checked-in development team merely to resolve a local signing 
 
 ## Development and production
 
+For #487, bootstrap Development and confirm the shared BlogItem fields `isPublished` and `publicationUnconfirmed` before promoting the schema. Existing records decode both fields as false. Release the updated receiver and app together. Receiver startup resets previously published entries to private once per blog.
+
 CloudKit development and production are separate environments with separate data. Debug/device development builds normally use the development environment. TestFlight and App Store builds use production.
 
 Create representative development records first. Before distributing a build, use CloudKit Console to inspect the schema and deploy the development schema to production. Schema deployment does not copy records. Repeat deployment after later record-type or field changes.

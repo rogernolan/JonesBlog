@@ -117,81 +117,38 @@ struct WebsitePublishingTests {
         #expect(throws: WebsitePublishingError.self) { try WebsitePostRenderer.render(saved) }
     }
 
-    @Test func serviceSkipsUnchangedEntriesAndSendsOnlyChanges() async throws {
-        let unchanged = item()
-        let changed = item(id: UUID(), text: "New entry")
-        let known = try snapshot(unchanged)
-        let transport = PublishingTestTransport(known: [known.id: known.fingerprint])
-        let service = try service(transport)
-        let selection = WebsitePublicationSelection(blogID: UUID(), title: "Our Blog", days: [day([unchanged, changed])])
-        let result = try await service.publish(selection)
-        #expect(result.added == 1)
-        #expect(result.unchanged == 1)
-        let requests = await transport.requests
-        #expect(requests.count == 2)
-        #expect(requests[0].httpMethod == "GET")
-        #expect(requests[1].httpMethod == "POST")
-        #expect(requests[1].value(forHTTPHeaderField: "Authorization") == "Bearer test-publishing-key")
-        let body = try #require(requests[1].httpBody)
-        let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
-        let entries = try #require(json["entries"] as? [[String: Any]])
-        #expect(entries.count == 1)
-        #expect(entries[0]["id"] as? String == changed.id.uuidString.lowercased())
-        #expect(json["expectedRevision"] as? String == "revision-1")
-    }
-
-    @Test func unchangedRepostMakesNoUploadAndNewServerGetsExplicitNullRevision() async throws {
-        let post = item()
-        let known = try snapshot(post)
-        let transport = PublishingTestTransport(known: [known.id: known.fingerprint])
-        let selection = WebsitePublicationSelection(blogID: UUID(), title: "Our Blog", days: [day([post])])
-        let result = try await service(transport).publish(selection)
-        #expect(result.unchanged == 1)
-        #expect(await transport.requests.count == 1)
-
-        let empty = PublishingTestTransport(revision: nil)
-        _ = try await service(empty).publish(selection)
-        let requests = await empty.requests
-        let body = try #require(requests.last?.httpBody)
-        let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
-        #expect(json["expectedRevision"] is NSNull)
-    }
-
-    @Test func headerChangesPublishWithoutChangedEntriesAndSameHeaderSkipsUpload() async throws {
-        let post = item()
-        let known = try snapshot(post)
-        let fingerprints = [known.id: known.fingerprint]
-        let selection = WebsitePublicationSelection(blogID: UUID(), title: "Our Blog", days: [day([post])])
-        let photo = Data([0xff, 0xd8, 0xff, 0x00])
-        let header = WebsiteHeaderChange.photo(photo)
-        let initial = PublishingTestTransport(known: fingerprints, supportsHeaderChanges: true)
-
-        let updated = try await service(initial).publish(selection, header: header)
-        #expect(updated.headerUpdated)
-        let custom = try uploadJSON(await initial.requests)
-        #expect(custom["headerImage"] as? String == photo.base64EncodedString())
-        #expect((custom["entries"] as? [Any])?.isEmpty == true)
-
-        let current = PublishingTestTransport(
-            known: fingerprints, supportsHeaderChanges: true, headerImage: header.filename
-        )
-        _ = try await service(current).publish(selection, header: header)
-        _ = try await service(current).publish(selection)
-        #expect(await current.requests.count == 2)
-
-        _ = try await service(current).publish(selection, header: .gradient)
-        let reset = try uploadJSON(await current.requests)
-        #expect(reset["headerImage"] is NSNull)
-        #expect((reset["entries"] as? [Any])?.isEmpty == true)
-    }
-
-    @Test func customHeaderReportsAnOlderServerBeforeUploading() async throws {
-        let transport = PublishingTestTransport()
-        let selection = WebsitePublicationSelection(blogID: UUID(), title: "Our Blog", days: [day([item()])])
+    @Test func entryPublicationRequiresCompatibleReceiverAndSendsOnlySelectedEntry() async throws {
+        let blogID = UUID(), post = item(), settings = WebsiteSettingsDraft(title: "Our Blog")
+        let old = PublishingTestTransport()
         await #expect(throws: WebsitePublishingError.self) {
-            _ = try await service(transport).publish(selection, header: .gradient)
+            try await service(old).changeEntry(.publish, id: post.id, blogID: blogID, settings: settings, item: post)
         }
-        #expect(await transport.requests.count == 1)
+        #expect(await old.requests.count == 1)
+        let transport = PublishingTestTransport(revision: nil, supportsHeaderChanges: true)
+        let publisher = try service(transport)
+        #expect(try await publisher.changeEntry(.publish, id: post.id, blogID: blogID, settings: settings, item: post))
+        let requests = await transport.requests
+        #expect(requests.last?.url?.path.hasSuffix("/entries/\(post.id.uuidString.lowercased())/publish") == true)
+        let json = try uploadJSON(requests)
+        #expect(json["expectedRevision"] is NSNull)
+        #expect((json["entries"] as? [[String: Any]])?.count == 1)
+        #expect(requests.last?.value(forHTTPHeaderField: "Authorization") == "Bearer test-publishing-key")
+    }
+
+    @Test func retryReconcilesAnAlreadyPublishedOrWithdrawnEntry() async throws {
+        let blogID = UUID(), post = item(), settings = WebsiteSettingsDraft()
+        let known = try snapshot(post)
+        let existing = PublishingTestTransport(known: [known.id: known.fingerprint], supportsHeaderChanges: true)
+        #expect(try await service(existing).changeEntry(.publish, id: post.id, blogID: blogID, settings: settings, item: post))
+        #expect(await existing.requests.count == 1)
+        #expect(try await service(existing).changeEntry(.check, id: post.id, blogID: blogID, settings: settings, item: nil))
+        #expect(try await !service(existing).changeEntry(.withdraw, id: post.id, blogID: blogID, settings: settings, item: nil))
+        #expect(try (uploadJSON(await existing.requests)["entries"] as? [Any])?.isEmpty == true)
+        let removed = PublishingTestTransport(supportsHeaderChanges: true)
+        for action in [WebsitePublishingService.EntryAction.edit, .withdraw, .check] {
+            #expect(try await !service(removed).changeEntry(action, id: post.id, blogID: blogID, settings: settings, item: post))
+        }
+        #expect(await removed.requests.allSatisfy { $0.httpMethod == "GET" })
     }
 
     @Test func savingAppearanceOnlyChangesTheEditedWebsiteFields() async throws {
@@ -290,17 +247,13 @@ struct WebsitePublishingTests {
         #expect(try await store.load(for: blogID).serverAddress == "https://example.com")
     }
 
-    @Test func titleChangePublishesWithoutChangedEntries() async throws {
-        let post = item()
-        let known = try snapshot(post)
-        let transport = PublishingTestTransport(known: [known.id: known.fingerprint])
-        let selection = WebsitePublicationSelection(blogID: UUID(), title: "Scotland & the Isles", days: [day([post])])
-        _ = try await service(transport).publish(selection)
-        let requests = await transport.requests
-        #expect(requests.count == 2)
-        let json = try uploadJSON(requests)
-        #expect(json["title"] as? String == selection.title)
-        #expect((json["entries"] as? [Any])?.isEmpty == true)
+    @Test func editConflictPreservesReceiverState() async throws {
+        let post = item(), id = post.id.uuidString.lowercased()
+        let transport = PublishingTestTransport(known: [id: "previous"], publishStatus: 409, supportsHeaderChanges: true)
+        await #expect(throws: WebsitePublishingError.self) {
+            try await service(transport).changeEntry(.edit, id: post.id, blogID: UUID(), settings: WebsiteSettingsDraft(), item: post)
+        }
+        #expect(await transport.requests.last?.url?.path.hasSuffix("/entries/\(id)/edit") == true)
     }
 
     @Test func sharedAddressAndHeaderCanBeEditedIndependentlyWithoutAKey() async throws {
@@ -341,18 +294,14 @@ struct WebsitePublishingTests {
         #expect(cleared.1 == BlogWebsiteHeader(blogID: blogID, image: nil))
     }
 
-    @Test func conflictingPublishIsReportedAndMissingPhotosMakeNoNetworkRequest() async throws {
-        let transport = PublishingTestTransport(publishStatus: 409)
+    @Test func missingPhotoPreventsEntryUpload() async throws {
         var post = item()
-        let selection = WebsitePublicationSelection(blogID: UUID(), title: "Our Blog", days: [day([post])])
-        await #expect(throws: WebsitePublishingError.self) { try await service(transport).publish(selection) }
-        #expect(await transport.requests.count == 2)
-
         post.photos = [PhotoItemDisplay(date: post.date, availability: .downloading)]
-        let missing = WebsitePublicationSelection(blogID: UUID(), title: "Our Blog", days: [day([post])])
-        let unused = PublishingTestTransport()
-        await #expect(throws: WebsitePublishingError.self) { try await service(unused).publish(missing) }
-        #expect(await unused.requests.isEmpty)
+        let transport = PublishingTestTransport(supportsHeaderChanges: true)
+        await #expect(throws: WebsitePublishingError.self) {
+            try await service(transport).changeEntry(.publish, id: post.id, blogID: UUID(), settings: WebsiteSettingsDraft(), item: post)
+        }
+        #expect(await transport.requests.count == 1)
     }
 
     @Test func serverConfigurationRejectsUnsafeOrAmbiguousAddresses() throws {
@@ -430,6 +379,7 @@ private actor PublishingTestTransport {
             ? ["revision": revision as Any? ?? NSNull(), "title": "Our Blog", "entries": known]
             : ["added": 1, "updated": 0, "unchanged": 0]
         if isManifest, supportsHeaderChanges {
+            json["entryPublishing"] = true
             json["headerImage"] = headerImage as Any? ?? NSNull()
         }
         return (try JSONSerialization.data(withJSONObject: json),

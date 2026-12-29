@@ -855,6 +855,63 @@ nonisolated struct JournalService: @unchecked Sendable {
         AppTelemetry.record("Blog item text updated", category: "journal.mutation")
     }
 
+    func changePublication(id: BlogItem.ID, action: WebsitePublishingService.EntryAction) async throws -> Bool {
+        let item = try await database.read { db in
+            let item = try BlogItem.find(db, key: id)
+            guard item.blogID == (try requireActiveBlog(in: db)).id, item.deletedAt == nil else {
+                throw JournalServiceError.inactiveBlogMutation
+            }
+            return item
+        }
+        let settings = try await WebsiteSettingsStore(database: database).load(for: item.blogID)
+        guard let connection = try settings.connection() else {
+            throw WebsitePublishingError.message("Enter the server address and publishing key in Settings → Configure web server.")
+        }
+        let display: BlogItemDisplay? = action == .withdraw || action == .check ? nil : try await database.read { db in
+            let photos = try PhotoItem.where { $0.blogItemID.eq(id) }.order { ($0.sortOrder, $0.id) }.fetchAll(db)
+            let assets = try MediaAsset.where { $0.id.in(photos.map(\.mediaAssetID)) }.fetchAll(db)
+            let authors = try Blogger.where { $0.blogID.eq(item.blogID) }.fetchAll(db)
+            return makeDisplayItem(item, photoItems: photos,
+                                   bloggersByID: Dictionary(uniqueKeysWithValues: authors.map { ($0.id, $0) }),
+                                   mediaByID: Dictionary(uniqueKeysWithValues: assets.map { ($0.id, $0) }),
+                                   isShared: false, isBlogItemUploaded: true, uploadedPhotoItemIDs: [])
+        }
+        // A timeout can follow a successful commit. Keep uncertain entries
+        // available for reconciliation, including after the app is restarted.
+        try await database.write { db in
+            try BlogItem.find(id).update {
+                $0.publicationUnconfirmed = true
+                $0.updatedAt = #bind(now())
+            }.execute(db)
+        }
+        let confirmed = try await WebsitePublishingService(configuration: connection).changeEntry(
+            action, id: id, blogID: item.blogID, settings: settings, item: display
+        )
+        try await database.write { db in
+            try BlogItem.find(id).update {
+                $0.isPublished = #bind(confirmed)
+                $0.publicationUnconfirmed = false
+                $0.updatedAt = #bind(now())
+            }.execute(db)
+        }
+        return confirmed
+    }
+
+    func refreshPublicationIfNeeded(id: BlogItem.ID, deleting: Bool = false) async throws {
+        let needsUpdate = try await database.read { db in
+            let item = try BlogItem.find(db, key: id)
+            return item.isPublished || item.publicationUnconfirmed
+        }
+        guard needsUpdate else { return }
+        do {
+            _ = try await changePublication(id: id, action: deleting ? .withdraw : .edit)
+        } catch {
+            let status = deleting ? "Still published. The entry was kept. Retry deletion to withdraw it."
+                                  : "Your edit is saved. The previous version may still be on the website. Retry from the entry details."
+            throw WebsitePublishingError.message("\(status) \(error.localizedDescription)")
+        }
+    }
+
     func deleteBlogItem(id: BlogItem.ID) throws {
         try database.write { db in
             let blog = try requireActiveBlog(in: db)
@@ -863,6 +920,9 @@ nonisolated struct JournalService: @unchecked Sendable {
                 throw JournalServiceError.inactiveBlogMutation
             }
             let timestamp = now()
+            guard !item.isPublished && !item.publicationUnconfirmed else {
+                throw WebsitePublishingError.message("Still published. Withdraw this entry before deleting it.")
+            }
             try BlogItem.find(id).update {
                 $0.deletedAt = #bind(timestamp)
                 $0.updatedAt = #bind(timestamp)
@@ -1155,7 +1215,7 @@ nonisolated struct JournalService: @unchecked Sendable {
             isShared: isShared
         )
         let conditionCode = item.weatherConditionCode
-        return BlogItemDisplay(
+        var display = BlogItemDisplay(
             id: item.id,
             author: bloggersByID[item.authorID]?.displayName ?? BootstrapDefaults.bloggerDisplayName,
             lastEditor: item.lastEditorID.flatMap { bloggersByID[$0]?.displayName },
@@ -1180,6 +1240,9 @@ nonisolated struct JournalService: @unchecked Sendable {
             photos: displays,
             syncStatus: syncStatus
         )
+        display.isPublished = item.isPublished
+        display.publicationUnconfirmed = item.publicationUnconfirmed
+        return display
     }
 
     private func prepareMediaAsset(from draft: BlogItemPhotoAssetDraft) throws -> PreparedMediaAsset {
