@@ -228,6 +228,28 @@ nonisolated struct LocalJournalAdoptionService {
 
         do {
             try cloudDatabase.write { db in
+                if let address = source.blog.websiteServerAddress,
+                   try Blog.find(db, key: destinationBlogID).websiteServerAddress == nil {
+                    try Blog.find(destinationBlogID).update {
+                        $0.websiteServerAddress = #bind(address)
+                    }.execute(db)
+                }
+                if var header = source.websiteHeader,
+                   try BlogWebsiteHeader.find(destinationBlogID).fetchOne(db) == nil {
+                    header.blogID = destinationBlogID
+                    try BlogWebsiteHeader.insert { header }.execute(db)
+                }
+            }
+        } catch {
+            failures.append(Failure(
+                recordType: "BlogWebsiteSettings",
+                sourceID: source.blog.id,
+                message: error.localizedDescription
+            ))
+        }
+
+        do {
+            try cloudDatabase.write { db in
                 guard try AppBlogIdentity.find(destinationBlogID).fetchOne(db) == nil,
                       let localIdentity = source.identity,
                       let bloggerID = bloggerIDs[localIdentity.bloggerID]
@@ -361,6 +383,8 @@ nonisolated struct LocalJournalAdoptionService {
 
 nonisolated private struct LocalJournalSnapshot {
     let identity: AppBlogIdentity?
+    let blog: Blog
+    let websiteHeader: BlogWebsiteHeader?
     let bloggers: [Blogger]
     let items: [BlogItem]
     let mediaAssets: [MediaAsset]
@@ -369,6 +393,8 @@ nonisolated private struct LocalJournalSnapshot {
     static func load(blogID: Blog.ID, in db: Database) throws -> Self {
         try Self(
             identity: AppBlogIdentity.find(blogID).fetchOne(db),
+            blog: Blog.find(db, key: blogID),
+            websiteHeader: BlogWebsiteHeader.find(blogID).fetchOne(db),
             bloggers: Blogger.where { $0.blogID.eq(blogID) }.fetchAll(db),
             items: BlogItem.where { $0.blogID.eq(blogID) }.order { ($0.createdAt, $0.id) }.fetchAll(db),
             mediaAssets: MediaAsset.where { $0.blogID.eq(blogID) }.fetchAll(db),

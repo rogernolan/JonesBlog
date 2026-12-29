@@ -196,6 +196,15 @@ nonisolated enum AppDatabase {
         migrator.registerMigration("011 Add blog item map visibility") { db in
             try db.execute(sql: "ALTER TABLE blogItems ADD COLUMN showMap INTEGER NOT NULL DEFAULT 0")
         }
+        migrator.registerMigration("012 Add shared website settings") { db in
+            try db.execute(sql: "ALTER TABLE blogs ADD COLUMN websiteServerAddress TEXT")
+            try db.execute(sql: """
+                CREATE TABLE blogWebsiteHeaders (
+                    blogID TEXT PRIMARY KEY NOT NULL REFERENCES blogs(id) ON DELETE CASCADE,
+                    image BLOB
+                ) STRICT
+                """)
+        }
         return migrator
     }()
 
@@ -540,6 +549,7 @@ nonisolated struct AppPersistence: Sendable {
         self.syncEngine = try SyncEngine(
             for: database,
             tables: Blog.self,
+            BlogWebsiteHeader.self,
             Blogger.self,
             BlogItem.self,
             PhotoItem.self,

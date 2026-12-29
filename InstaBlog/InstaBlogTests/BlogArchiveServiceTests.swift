@@ -6,6 +6,30 @@ import Testing
 
 @Suite("Blog archive transfer")
 struct BlogArchiveServiceTests {
+    @Test func sharedWebsiteSettingsSurviveExportAndImport() async throws {
+        let source = try ArchiveFixture()
+        let blogID = source.workspace.blog.id
+        let address = "https://example.com"
+        let image = source.photoDraft.imageData
+        try await source.database.write { db in
+            try Blog.find(blogID).update { $0.websiteServerAddress = #bind(address) }.execute(db)
+            try BlogWebsiteHeader.insert { BlogWebsiteHeader(blogID: blogID, image: image) }.execute(db)
+        }
+        let exported = try await source.archive.exportBlog(
+            blogID: blogID, selectedBloggerID: source.workspace.blogger.id
+        )
+        let destination = try ArchiveFixture()
+        let importedID = try await destination.archive.importBlog(from: exported.url)
+        let imported = try await destination.database.read { db in
+            (
+                try Blog.find(db, key: importedID).websiteServerAddress,
+                try BlogWebsiteHeader.find(importedID).fetchOne(db)
+            )
+        }
+        #expect(imported.0 == address)
+        #expect(imported.1 == BlogWebsiteHeader(blogID: importedID, image: image))
+    }
+
     @Test func mapVisibilitySurvivesArchiveImportAndLegacyDefaultsOff() async throws {
         let source = try ArchiveFixture()
         let id = try source.journal.createBlogItem(

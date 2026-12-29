@@ -346,6 +346,16 @@ struct InstaBlogApp: App {
                     seed: Self.seed(isUITesting: isUITesting)
                 )
 #if DEBUG
+                if isUITesting,
+                   case .ready(let workspace) = preparation,
+                   let address = ProcessInfo.processInfo.environment["INSTABLOG_UI_TEST_SHARED_SERVER_ADDRESS"] {
+                    try await WebsiteSettingsStore(database: database).save(
+                        WebsiteSettingsDraft(serverAddress: address),
+                        for: workspace.blog.id,
+                        addressEdited: true,
+                        keyEdited: false
+                    )
+                }
                 if isUITesting && ProcessInfo.processInfo.arguments.contains("-ui-testing-seed-elevation") {
                     try Self.prepareElevationUITest(database: database)
                 }

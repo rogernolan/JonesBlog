@@ -13,11 +13,13 @@ Keep this process running while posting. The Mac and iPhone/iPad must be on the 
 The server creates `website/.local/publishing-key.txt` on first start. This key and all published data are ignored by Git. The key file is readable only by its owner. Do not put it in source control or a URL.
 
 1. Find the Mac's name with `scutil --get LocalHostName`. Its address is `http://<name>.local:8765` (or use the Mac's local IP address).
-2. Open **Settings → Configure web server** in InstaBlog. Enter that address and paste the contents of the key file into **Publishing key**. Save. The app stores these settings in the device's Keychain; configure each phone separately.
+2. Open **Settings → Configure web server** in InstaBlog. Enter that address and paste the contents of the key file into **Publishing key**. Save. The address follows the shared journal. The key follows your Apple Account through iCloud Keychain.
 3. Select a date range and tap **Generate post**, then **Post**. Allow local-network access if asked. **Post** appears once the server address and publishing key are saved.
 4. **Open website** opens the published blog. On the Mac, `http://localhost:8765/` opens the blog when there is a single published blog. If several blogs are published and there is no unique main blog, the home page lists them.
 
-The default website header is a gradient with the blog title. Open **Settings → Configure web server** and tap **Replace header image** to choose a photo. **Delete header image** restores the gradient. Save and post the blog to apply your change. Each device stores its own preference for each blog. A device without a saved header preference leaves the website’s current header in place.
+The default website header is a gradient with the blog title. Set **Blog title** in **Settings → Configure web server**. A blank title uses **My Blog**. Tap **Replace header image** to choose a photo or **Delete header image** to restore the gradient. Save to sync the title and header with the journal, then post the blog to update the website.
+
+To share the publishing key, add an entry in Apple's Passwords app for the server's address, with the publishing key in the password field. Move the entry to a shared password group for the people who publish to the server. In InstaBlog, tap **Publishing key**, choose the entry using Password AutoFill, then tap **Save**.
 
 Click a gallery photo to open the enlarged viewer. Swipe, drag horizontally or use the arrow keys to move between photos. The browser supplies the window controls. The viewer fits the published images to the window.
 

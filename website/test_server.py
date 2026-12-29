@@ -120,6 +120,13 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(restarted.manifest(BLOG), self.publisher.manifest(BLOG))
         self.assertIn("A &lt;script&gt; &amp; B", self.page())
 
+    def test_title_only_revision_updates_gradient_without_losing_entries(self):
+        self.post([entry()], title="My Blog")
+        self.post([], title="Scotland & the Isles")
+        self.assertIn('<header class="gradient-header"><h1>Scotland &amp; the Isles</h1></header>', self.page())
+        self.assertIn("<article>First</article>", self.page())
+        self.assertEqual(self.publisher.manifest(BLOG)["title"], "Scotland & the Isles")
+
 
 class HTTPTests(unittest.TestCase):
     def setUp(self):

@@ -43,7 +43,10 @@ struct DevelopmentCloudKitSchemaBootstrapperTests {
                 try PhotoItem.find(db, key: ids.photoItem),
                 try Trip.find(db, key: ids.trip),
                 try Subscriber.find(db, key: ids.subscriber),
-                try PublishEvent.find(db, key: ids.publishEvent)
+                try PublishEvent.find(db, key: ids.publishEvent),
+                try BlogWebsiteHeader.find(db, key: ids.blog),
+                try SyncMetadata.where { $0.recordType.eq("blogWebsiteHeaders") }.fetchOne(db),
+                try Blog.find(db, key: ids.blog)
             )
         }
         persistence.syncEngine.stop()
@@ -84,6 +87,10 @@ struct DevelopmentCloudKitSchemaBootstrapperTests {
         #expect(snapshot.5.deletedAt != nil)
         #expect(snapshot.6.displayName != nil)
         #expect(snapshot.7.tripID != nil)
+        #expect(snapshot.8.image != nil)
+        #expect(snapshot.10.websiteServerAddress != nil)
+        #expect(snapshot.9?.parentRecordType == "blogs")
+        #expect(snapshot.9?.parentRecordPrimaryKey.flatMap(UUID.init(uuidString:)) == ids.blog)
     }
 }
 #endif

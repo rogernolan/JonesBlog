@@ -239,13 +239,19 @@ struct SettingsView: View {
                     }
                 }
 
-                Section {
-                    NavigationLink {
-                        WebsitePublishingSettingsView()
-                    } label: {
-                        HStack(spacing: 12) {
-                            JournalDetailRowIcon(systemName: "globe")
-                            Text("Configure website")
+                if let journalService {
+                    Section {
+                        NavigationLink {
+                            WebsitePublishingSettingsView(
+                                blogID: blog.id,
+                                blogTitle: blog.title,
+                                store: WebsiteSettingsStore(database: journalService.database)
+                            )
+                        } label: {
+                            HStack(spacing: 12) {
+                                JournalDetailRowIcon(systemName: "globe")
+                                Text("Configure web server")
+                            }
                         }
                     }
                 }

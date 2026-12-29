@@ -1,4 +1,5 @@
 import Foundation
+import SQLiteData
 import Testing
 import UIKit
 @testable import InstaBlog
@@ -144,6 +145,138 @@ struct WebsitePublishingTests {
         #expect(json["expectedRevision"] is NSNull)
     }
 
+    @Test func headerChangesPublishWithoutChangedEntriesAndSameHeaderSkipsUpload() async throws {
+        let post = item()
+        let known = try snapshot(post)
+        let fingerprints = [known.id: known.fingerprint]
+        let selection = WebsitePublicationSelection(blogID: UUID(), title: "Our Blog", days: [day([post])])
+        let photo = Data([0xff, 0xd8, 0xff, 0x00])
+        let header = WebsiteHeaderChange.photo(photo)
+        let initial = PublishingTestTransport(known: fingerprints, supportsHeaderChanges: true)
+
+        let updated = try await service(initial).publish(selection, header: header)
+        #expect(updated.headerUpdated)
+        let custom = try uploadJSON(await initial.requests)
+        #expect(custom["headerImage"] as? String == photo.base64EncodedString())
+        #expect((custom["entries"] as? [Any])?.isEmpty == true)
+
+        let current = PublishingTestTransport(
+            known: fingerprints, supportsHeaderChanges: true, headerImage: header.filename
+        )
+        _ = try await service(current).publish(selection, header: header)
+        _ = try await service(current).publish(selection)
+        #expect(await current.requests.count == 2)
+
+        _ = try await service(current).publish(selection, header: .gradient)
+        let reset = try uploadJSON(await current.requests)
+        #expect(reset["headerImage"] is NSNull)
+        #expect((reset["entries"] as? [Any])?.isEmpty == true)
+    }
+
+    @Test func customHeaderReportsAnOlderServerBeforeUploading() async throws {
+        let transport = PublishingTestTransport()
+        let selection = WebsitePublicationSelection(blogID: UUID(), title: "Our Blog", days: [day([item()])])
+        await #expect(throws: WebsitePublishingError.self) {
+            _ = try await service(transport).publish(selection, header: .gradient)
+        }
+        #expect(await transport.requests.count == 1)
+    }
+
+    @Test func savedServerAndKeyFromOlderVersionsDecodeWithoutAHeaderPreference() throws {
+        let saved = Data(#"{"serverURL":"https://example.com","publishingKey":"test-publishing-key"}"#.utf8)
+        let configuration = try JSONDecoder().decode(WebsitePublishingConfiguration.self, from: saved)
+        #expect(configuration.serverURL.absoluteString == "https://example.com")
+        #expect(configuration.publishingKey == "test-publishing-key")
+        #expect(try WebsitePublishingConfigurationStore.header(for: UUID(), in: configuration) == nil)
+    }
+
+    @Test func publishingKeyRemainsBoundToItsServerOrigin() throws {
+        let configuration = try WebsitePublishingConfiguration(
+            serverAddress: "https://my-mac.local", publishingKey: "test-publishing-key"
+        )
+        let equivalent = try WebsitePublishingConfiguration.serverURL(for: "https://MY-MAC.local:443/")
+        #expect(configuration.key(for: equivalent) == "test-publishing-key")
+        for address in ["http://my-mac.local", "https://my-mac.local:8443", "https://another-server.local"] {
+            let other = try WebsitePublishingConfiguration.serverURL(for: address)
+            #expect(configuration.key(for: other) == nil)
+        }
+    }
+
+    @Test func blogTitleIsSharedAndBlankRestoresDefault() async throws {
+        let storage = try AppDatabase.makeInMemory()
+        let blogID = try BlogBootstrapService(database: storage).bootstrap().blog.id
+        let store = WebsiteSettingsStore(database: storage, loadLegacy: { nil })
+        #expect(try await store.load(for: blogID).title == "My Blog")
+        try await store.save(
+            WebsiteSettingsDraft(title: "  Scotland & the Isles  ", serverAddress: "https://example.com"),
+            for: blogID, titleEdited: true, addressEdited: true, keyEdited: false
+        )
+        let blog = try await storage.read { db in try Blog.find(db, key: blogID) }
+        #expect(blog.title == "Scotland & the Isles")
+        #expect(blog.websiteServerAddress == "https://example.com")
+
+        try await store.save(
+            WebsiteSettingsDraft(header: .gradient), for: blogID, addressEdited: false, keyEdited: false
+        )
+        #expect(try await store.load(for: blogID).title == blog.title)
+        try await store.save(
+            WebsiteSettingsDraft(title: " "), for: blogID, titleEdited: true, addressEdited: false, keyEdited: false
+        )
+        #expect(try await store.load(for: blogID).title == "My Blog")
+        #expect(try await store.load(for: blogID).serverAddress == "https://example.com")
+    }
+
+    @Test func titleChangePublishesWithoutChangedEntries() async throws {
+        let post = item()
+        let known = try snapshot(post)
+        let transport = PublishingTestTransport(known: [known.id: known.fingerprint])
+        let selection = WebsitePublicationSelection(blogID: UUID(), title: "Scotland & the Isles", days: [day([post])])
+        _ = try await service(transport).publish(selection)
+        let requests = await transport.requests
+        #expect(requests.count == 2)
+        let json = try uploadJSON(requests)
+        #expect(json["title"] as? String == selection.title)
+        #expect((json["entries"] as? [Any])?.isEmpty == true)
+    }
+
+    @Test func sharedAddressAndHeaderCanBeEditedIndependentlyWithoutAKey() async throws {
+        let database = try AppDatabase.makeInMemory()
+        let blogID = try BlogBootstrapService(database: database).bootstrap().blog.id
+        let store = WebsiteSettingsStore(database: database, loadLegacy: { nil })
+        let image = Data([0xff, 0xd8, 0xff, 0xd9])
+        try await store.save(
+            WebsiteSettingsDraft(serverAddress: "https://example.com"),
+            for: blogID, addressEdited: true, keyEdited: false
+        )
+        try await store.save(
+            WebsiteSettingsDraft(header: .photo(image)),
+            for: blogID, addressEdited: false, keyEdited: false
+        )
+        let publishedSettings = try await store.load(for: blogID)
+        #expect(publishedSettings.serverAddress == "https://example.com")
+        #expect(try publishedSettings.connection() == nil)
+        guard case .photo(let saved) = publishedSettings.header else {
+            Issue.record("Expected the photo in the shared settings")
+            return
+        }
+        #expect(saved == image)
+
+        try await store.save(
+            WebsiteSettingsDraft(serverAddress: "https://other.example.com"),
+            for: blogID, addressEdited: true, keyEdited: false
+        )
+        let preserved = try await database.read { db in try BlogWebsiteHeader.find(blogID).fetchOne(db) }
+        #expect(preserved?.image == image)
+        try await store.save(
+            WebsiteSettingsDraft(header: .gradient), for: blogID, addressEdited: false, keyEdited: false
+        )
+        let cleared = try await database.read { db in
+            (try Blog.find(db, key: blogID).websiteServerAddress, try BlogWebsiteHeader.find(blogID).fetchOne(db))
+        }
+        #expect(cleared.0 == "https://other.example.com")
+        #expect(cleared.1 == BlogWebsiteHeader(blogID: blogID, image: nil))
+    }
+
     @Test func conflictingPublishIsReportedAndMissingPhotosMakeNoNetworkRequest() async throws {
         let transport = PublishingTestTransport(publishStatus: 409)
         var post = item()
@@ -173,6 +306,11 @@ struct WebsitePublishingTests {
         WebsitePublishingService(configuration: try WebsitePublishingConfiguration(
             serverAddress: "http://localhost:8765", publishingKey: "test-publishing-key"
         ), send: { request in try await transport.send(request) })
+    }
+
+    private func uploadJSON(_ requests: [URLRequest]) throws -> [String: Any] {
+        let body = try #require(requests.last?.httpBody)
+        return try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
     }
 
     private func item(id: UUID = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!, text: String = "At the coast") -> BlogItemDisplay {
@@ -206,20 +344,30 @@ private actor PublishingTestTransport {
     let known: [String: String]
     let revision: String?
     let publishStatus: Int
+    let supportsHeaderChanges: Bool
+    let headerImage: String?
     var requests: [URLRequest] = []
 
-    init(known: [String: String] = [:], revision: String? = "revision-1", publishStatus: Int = 200) {
+    init(
+        known: [String: String] = [:], revision: String? = "revision-1", publishStatus: Int = 200,
+        supportsHeaderChanges: Bool = false, headerImage: String? = nil
+    ) {
         self.known = known
         self.revision = revision
         self.publishStatus = publishStatus
+        self.supportsHeaderChanges = supportsHeaderChanges
+        self.headerImage = headerImage
     }
 
     func send(_ request: URLRequest) throws -> (Data, URLResponse) {
         requests.append(request)
         let isManifest = request.httpMethod == "GET"
-        let json: [String: Any] = isManifest
+        var json: [String: Any] = isManifest
             ? ["revision": revision as Any? ?? NSNull(), "title": "Our Blog", "entries": known]
             : ["added": 1, "updated": 0, "unchanged": 0]
+        if isManifest, supportsHeaderChanges {
+            json["headerImage"] = headerImage as Any? ?? NSNull()
+        }
         return (try JSONSerialization.data(withJSONObject: json),
                 HTTPURLResponse(url: request.url!, statusCode: isManifest ? 200 : publishStatus,
                                 httpVersion: nil, headerFields: nil)!)

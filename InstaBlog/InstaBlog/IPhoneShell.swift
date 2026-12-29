@@ -310,6 +310,7 @@ struct IPhoneShell: View {
             trips: trips,
             recipientStore: recipientStore,
             blog: blog,
+            websiteSettingsStore: journalService.map { WebsiteSettingsStore(database: $0.database) },
             isLoadingTrips: isLoadingShareTrips
         )
     }

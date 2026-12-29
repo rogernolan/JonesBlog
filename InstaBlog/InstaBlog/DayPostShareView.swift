@@ -1,3 +1,4 @@
+import GRDB
 import MessageUI
 import SwiftUI
 import UniformTypeIdentifiers
@@ -15,6 +16,7 @@ struct DayPostShareView: View {
     let trips: [TripDisplay]
     var recipientStore: EmailRecipientStore? = nil
     var blog: Blog? = nil
+    var websiteSettingsStore: WebsiteSettingsStore? = nil
     var isLoadingTrips = false
     var embedsNavigationStack = true
     var onOpenSidebar: (() -> Void)?
@@ -178,6 +180,7 @@ struct DayPostShareView: View {
                 DayPostEmailPreviewView(
                     draft: draft,
                     websiteSelection: websiteSelection,
+                    websiteSettingsStore: websiteSettingsStore,
                     recipientStore: recipientStore,
                     initialBccRecipients: draftBccRecipients,
                     initialBccLoadFailed: draftBccLoadFailed
@@ -422,6 +425,7 @@ private struct ShareCalendarPopover: View {
 private struct DayPostEmailPreviewView: View {
     let draft: DayPostEmailDraft
     let websiteSelection: WebsitePublicationSelection?
+    let websiteSettingsStore: WebsiteSettingsStore?
     let recipientStore: EmailRecipientStore?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -429,21 +433,25 @@ private struct DayPostEmailPreviewView: View {
     @State private var bccLoadFailed: Bool
     @State private var isShowingMailComposer = false
     @State private var isShowingMailUnavailableAlert = false
-    @State private var isShowingWebsiteSettings = false
+    @State private var canPostToWebsite = false
     @State private var isPublishing = false
     @State private var publishingError: String?
     @State private var publishResult: WebsitePublishResult?
     @State private var publishedURL: URL?
 
+    private var actionColor: Color { isPublishing ? .secondary : AppColors.controlTint }
+
     init(
         draft: DayPostEmailDraft,
         websiteSelection: WebsitePublicationSelection?,
+        websiteSettingsStore: WebsiteSettingsStore?,
         recipientStore: EmailRecipientStore?,
         initialBccRecipients: [String],
         initialBccLoadFailed: Bool
     ) {
         self.draft = draft
         self.websiteSelection = websiteSelection
+        self.websiteSettingsStore = websiteSettingsStore
         self.recipientStore = recipientStore
         _bccRecipients = State(initialValue: initialBccRecipients)
         _bccLoadFailed = State(initialValue: initialBccLoadFailed)
@@ -467,25 +475,37 @@ private struct DayPostEmailPreviewView: View {
                             dismiss()
                         } label: {
                             Text("Cancel")
-                                .foregroundStyle(AppColors.controlTint)
+                                .foregroundStyle(actionColor)
                         }
                         .disabled(isPublishing)
                     }
 
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("Copy", action: copyPost)
-                            .foregroundStyle(AppColors.controlTint)
+                            .foregroundStyle(actionColor)
+                            .disabled(isPublishing)
                     }
 
-                    ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                    if canPostToWebsite {
+                        ToolbarSpacer(.fixed, placement: .topBarTrailing)
 
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button(isPublishing ? "Posting…" : "Post") {
-                            Task { await publishWebsite() }
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button(action: publishWebsite) {
+                                Text("Post")
+                                    .opacity(isPublishing ? 0 : 1)
+                                    .overlay {
+                                        if isPublishing {
+                                            ProgressView()
+                                                .controlSize(.small)
+                                                .accessibilityHidden(true)
+                                        }
+                                    }
+                            }
+                            .foregroundStyle(actionColor)
+                            .disabled(isPublishing)
+                            .accessibilityLabel(isPublishing ? "Posting" : "Post")
+                            .accessibilityIdentifier("Post to website")
                         }
-                        .foregroundStyle(AppColors.controlTint)
-                        .disabled(isPublishing || websiteSelection == nil)
-                        .accessibilityIdentifier("Post to website")
                     }
 
                     ToolbarSpacer(.fixed, placement: .topBarTrailing)
@@ -497,24 +517,28 @@ private struct DayPostEmailPreviewView: View {
                             }
                         } label: {
                             Text("Email")
-                                .foregroundStyle(AppColors.controlTint)
+                                .foregroundStyle(actionColor)
                         }
+                        .disabled(isPublishing)
                     }
                 }
         }
         .interactiveDismissDisabled(isPublishing)
+        .task {
+            guard let websiteSelection, let websiteSettingsStore else { return }
+            do {
+                for try await shared in websiteSettingsStore.changes(for: websiteSelection.blogID) {
+                    let settings = try websiteSettingsStore.resolve(shared, for: websiteSelection.blogID)
+                    canPostToWebsite = try settings.connection() != nil
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                AppTelemetry.log("Could not load web server settings", category: "publishing", level: .error, error: error)
+            }
+        }
         .sheet(isPresented: $isShowingMailComposer) {
             DayPostMailComposer(draft: draft, bccRecipients: bccRecipients)
-        }
-        .sheet(isPresented: $isShowingWebsiteSettings) {
-            NavigationStack {
-                WebsitePublishingSettingsView()
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("Cancel") { isShowingWebsiteSettings = false }
-                        }
-                    }
-            }
         }
         .alert("Unable to post", isPresented: Binding(
             get: { publishingError != nil }, set: { if !$0 { publishingError = nil } }
@@ -537,22 +561,28 @@ private struct DayPostEmailPreviewView: View {
         }
     }
 
-    private func publishWebsite() async {
-        guard !isPublishing, let websiteSelection else { return }
+    private func publishWebsite() {
+        guard !isPublishing, let websiteSelection, let websiteSettingsStore else { return }
         isPublishing = true
-        defer { isPublishing = false }
-        do {
-            guard let configuration = try WebsitePublishingConfigurationStore.load() else {
-                isShowingWebsiteSettings = true
-                return
+        Task {
+            defer { isPublishing = false }
+            do {
+                let settings = try await websiteSettingsStore.load(for: websiteSelection.blogID)
+                guard let configuration = try settings.connection() else {
+                    canPostToWebsite = false
+                    return
+                }
+                let service = WebsitePublishingService(configuration: configuration)
+                let selection = WebsitePublicationSelection(
+                    blogID: websiteSelection.blogID, title: settings.title, days: websiteSelection.days
+                )
+                let result = try await service.publish(selection, header: settings.header)
+                publishedURL = service.websiteURL(for: websiteSelection.blogID)
+                publishResult = result
+            } catch {
+                AppTelemetry.log("Website publishing failed", category: "publishing", level: .error, error: error)
+                publishingError = error.localizedDescription
             }
-            let service = WebsitePublishingService(configuration: configuration)
-            let result = try await service.publish(websiteSelection)
-            publishedURL = service.websiteURL(for: websiteSelection.blogID)
-            publishResult = result
-        } catch {
-            AppTelemetry.log("Website publishing failed", category: "publishing", level: .error, error: error)
-            publishingError = error.localizedDescription
         }
     }
 
@@ -568,6 +598,7 @@ private struct DayPostEmailPreviewView: View {
 
     private func presentMailComposerIfPossible() async {
         await loadBccRecipients()
+        guard !isPublishing else { return }
         if MFMailComposeViewController.canSendMail() {
             isShowingMailComposer = true
         } else {

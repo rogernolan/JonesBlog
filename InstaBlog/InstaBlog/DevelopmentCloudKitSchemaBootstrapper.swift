@@ -10,6 +10,7 @@ nonisolated enum DevelopmentCloudKitSchemaBootstrapper {
     static let expectedRecordTypes: Set<String> = [
         "blogItems",
         "bloggers",
+        "blogWebsiteHeaders",
         "blogs",
         "mailingLists",
         "mediaAssets",
@@ -81,7 +82,7 @@ nonisolated enum DevelopmentCloudKitSchemaBootstrapper {
 
             try insertDirectChildren(ids: ids, timestamp: timestamp, database: openedDatabase)
             _ = try await sendUntilUploaded(
-                expectedRecordTypes: ["blogs", "bloggers", "mediaAssets", "mailingLists"],
+                expectedRecordTypes: ["blogs", "bloggers", "mediaAssets", "mailingLists", "blogWebsiteHeaders"],
                 persistence: openedPersistence
             )
 
@@ -89,7 +90,7 @@ nonisolated enum DevelopmentCloudKitSchemaBootstrapper {
             _ = try await sendUntilUploaded(
                 expectedRecordTypes: [
                     "blogs", "bloggers", "mediaAssets", "mailingLists",
-                    "blogItems", "trips", "subscribers",
+                    "blogItems", "trips", "subscribers", "blogWebsiteHeaders",
                 ],
                 persistence: openedPersistence
             )
@@ -128,7 +129,8 @@ nonisolated enum DevelopmentCloudKitSchemaBootstrapper {
                     id: ids.blog,
                     title: "Schema Bootstrap",
                     createdAt: timestamp,
-                    updatedAt: timestamp
+                    updatedAt: timestamp,
+                    websiteServerAddress: "https://example.com"
                 )
             }.execute(db)
         }
@@ -140,6 +142,9 @@ nonisolated enum DevelopmentCloudKitSchemaBootstrapper {
         database: any DatabaseWriter
     ) throws {
         try database.write { db in
+            try BlogWebsiteHeader.insert {
+                BlogWebsiteHeader(blogID: ids.blog, image: Data([0xff, 0xd8, 0xff, 0xd9]))
+            }.execute(db)
             try Blogger.insert {
                 Blogger.Draft(
                     id: ids.blogger,
