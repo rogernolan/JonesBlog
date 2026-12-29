@@ -863,7 +863,8 @@ nonisolated struct JournalService: @unchecked Sendable {
             }
             return item
         }
-        let settings = try await WebsiteSettingsStore(database: database).load(for: item.blogID)
+        let websiteStore = WebsiteSettingsStore(database: database)
+        let settings = try await websiteStore.load(for: item.blogID)
         guard let connection = try settings.connection() else {
             throw WebsitePublishingError.message("Enter the server address and publishing key in Settings → Configure web server.")
         }
@@ -885,7 +886,7 @@ nonisolated struct JournalService: @unchecked Sendable {
             }.execute(db)
         }
         let confirmed = try await WebsitePublishingService(configuration: connection).changeEntry(
-            action, id: id, blogID: item.blogID, settings: settings, item: display
+            action, id: id, blogID: item.blogID, settings: settings, item: display, store: websiteStore
         )
         try await database.write { db in
             try BlogItem.find(id).update {

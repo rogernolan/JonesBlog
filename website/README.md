@@ -23,9 +23,9 @@ To share the publishing key, add an entry in Apple's Passwords app for the serve
 
 Click a gallery photo to open the enlarged viewer. Swipe, drag horizontally or use the arrow keys to move between photos. The browser supplies the window controls. The viewer fits the published images to the window.
 
-Use **Countries** to filter published entries. **All countries** includes every entry. **Unknown Country** marks entries whose country could not be identified. When the updated app opens a configured journal or its website settings, it matches previously published entries to the journal by ID and sends available country information. This also works for entries outside the current posting date range. No repost is required.
+Choose **All posts** for the newest entries first, or select a trip to read its published entries from oldest to newest. The sidebar lists trips with at least one published entry. **Countries** narrows the current view. **Unknown Country** marks entries whose country could not be identified. Opening a configured journal or its website settings refreshes trip links and fills in available country information for previously published entries.
 
-The website shows public entries newest first. Saving an edit to a public entry updates its existing permalink. Deleting it withdraws it before moving it to Deleted entries. Share still generates chronological Copy and Email previews.
+Saving an edit to a public entry updates its existing permalink. Deleting it withdraws it before moving it to Deleted entries. Share still generates chronological Copy and Email previews.
 
 If a photo is unavailable, wait for it to download and retry in the entry’s details. A failed withdrawal keeps the journal entry available. Retry after restoring the connection or correcting the key.
 

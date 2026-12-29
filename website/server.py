@@ -13,7 +13,7 @@ from pathlib import Path
 import re
 import secrets
 import shutil
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from email.utils import formatdate
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -81,8 +81,8 @@ footer img { width: 110px; height: 20px; border-radius: 0; margin-bottom: 8px; }
 .blog nav h1 { text-align: left; }
 .blog nav a { display: block; width: fit-content; color: #984b09; }
 .blog nav h2 { font-size: 1.18rem; color: #494949; margin: 1.4rem 0 .5rem; }
-.blog nav button { display: block; max-width: 100%; padding: .45rem .6rem; border: 0; background: transparent; color: #984b09; text-align: left; text-decoration: underline; text-underline-offset: .15em; font: inherit; cursor: pointer; }
-.blog nav button[aria-pressed=true] { font-weight: bold; background: #e7e4dc; border-radius: .3rem; }
+.blog nav button, .trip-links a { display: block; max-width: 100%; padding: .45rem .6rem; border: 0; background: transparent; color: #984b09; text-align: left; text-decoration: underline; text-underline-offset: .15em; font: inherit; overflow-wrap: anywhere; cursor: pointer; }
+.blog nav button[aria-pressed=true], .trip-links a[aria-current=page] { font-weight: bold; background: #e7e4dc; border-radius: .3rem; }
 .blog nav select { display: none; max-width: 100%; font: inherit; }
 .blog > header, .blog .entries { grid-column: 2; min-width: 0; }
 .blog > header h1 { display: none; }
@@ -97,6 +97,7 @@ footer img { width: 110px; height: 20px; border-radius: 0; margin-bottom: 8px; }
     .blog nav select { display: inline-block; }
     .blog nav button { display: none; }
     .sidebar .weather-credit { order: 1; margin-top: 16px; }
+    .trip-links { display: flex; flex-wrap: wrap; margin-bottom: .75rem; }
 }
 """
 
@@ -208,6 +209,7 @@ class PublishError(Exception):
 
 def blog_page(manifest, feed_path=None):
     countries = set()
+    trips = {}
     unknown = 0
     posts = []
     for entry_id, entry in ordered_entries(manifest["entries"]):
@@ -218,7 +220,11 @@ def blog_page(manifest, feed_path=None):
             unknown += 1
         flag = '' if country else '<span class="unknown-country">Unknown Country</span>'
         fragment = entry_fragment(entry_id, entry["html"])
-        posts.append(f'<section data-country="{html.escape(country)}">{fragment}{flag}</section>')
+        trip_id = ""
+        if trip := entry.get("trip"):
+            trip_id = trip["id"]
+            trips[trip_id] = trip["title"]
+        posts.append(f'<section data-country="{html.escape(country)}" data-trip="{html.escape(trip_id)}">{fragment}{flag}</section>')
 
     choices = [("*", "All countries")] + [(c, c) for c in sorted(countries, key=str.casefold)]
     if unknown:
@@ -230,7 +236,11 @@ def blog_page(manifest, feed_path=None):
         buttons.append(f'<button value="{value}" aria-pressed="{pressed}">{label}</button>')
         options.append(f'<option value="{value}">{label}</option>')
     feed_link = f'<a href="{html.escape(feed_path)}">RSS feed</a>' if feed_path else ''
-    navigation = (f'<nav aria-labelledby="countries"><h1>{html.escape(manifest["title"])}</h1>{feed_link}<h2 id="countries">Countries</h2>'
+    trip_links = ['<a href="?" aria-current="page">All posts</a>']
+    for trip_id, title in trips.items():
+        trip_links.append(f'<a href="?trip={html.escape(trip_id)}" data-trip="{html.escape(trip_id)}">{html.escape(title)}</a>')
+    trip_nav = '<h2>Trips</h2><div class="trip-links">' + ''.join(trip_links) + '</div>' if trips else ''
+    navigation = (f'<nav aria-label="Journal navigation"><h1>{html.escape(manifest["title"])}</h1>{feed_link}{trip_nav}<h2 id="countries">Countries</h2>'
                   + ''.join(buttons) + '<select aria-labelledby="countries">' + ''.join(options) + '</select></nav>')
     return document(manifest["title"], "\n".join(posts), manifest.get("headerImage"), navigation)
 
@@ -259,6 +269,8 @@ class Publisher:
         return {"revision": current["revision"], "title": current["title"],
                 "entryPublishing": True,
                 "headerImage": current.get("headerImage"),
+                "entryTrips": {key: entry["trip"] for key, entry in current["entries"].items() if entry.get("trip")},
+                "entryDays": {key: entry["localDay"] for key, entry in current["entries"].items() if entry.get("localDay")},
                 "missingCountries": [key for key, entry in current["entries"].items() if not entry.get("country")],
                 "entries": {key: value["fingerprint"] for key, value in current["entries"].items()}}
 
@@ -314,6 +326,13 @@ class Publisher:
                 raise PublishError(400, "Invalid entry fingerprint.")
             if not isinstance(entry.get("date"), (int, float)) or not (-62135596800 <= entry["date"] <= 253402300799):
                 raise PublishError(400, "Invalid entry date.")
+            local_day = entry.get("localDay")
+            if local_day is not None:
+                try:
+                    if date.fromisoformat(local_day).isoformat() != local_day:
+                        raise ValueError
+                except (TypeError, ValueError):
+                    raise PublishError(400, "Invalid entry local day.")
             if not isinstance(entry.get("html"), str) or not entry["html"].strip():
                 raise PublishError(400, "Entry HTML is required.")
             if not isinstance(entry.get("assets"), dict):
@@ -337,15 +356,34 @@ class Publisher:
             country = entry.get("country", (previous or {}).get("country", ""))
             if not isinstance(country, str) or len(country) > 100:
                 raise PublishError(400, "Invalid country.")
-            if previous and previous["fingerprint"] == fingerprint and country == previous.get("country", ""):
+            if previous and local_day is None and previous["date"] == entry["date"]:
+                local_day = previous.get("localDay")
+            if (previous and previous["fingerprint"] == fingerprint and country == previous.get("country", "")
+                    and local_day == previous.get("localDay")):
                 unchanged += 1
                 continue
             added += previous is None
             updated += previous is not None
-            entries[entry_id] = {key: entry[key] for key in ("fingerprint", "date", "html")}
+            entries[entry_id] = dict(previous or {}, **{key: entry[key] for key in ("fingerprint", "date", "html")})
             entries[entry_id]["country"] = country
+            entries[entry_id]["localDay"] = local_day
 
-        if (not reset and not removed and not filled and not added and not updated and title == current["title"]
+        trip_updates = request.get("entryTrips", {})
+        if not isinstance(trip_updates, dict):
+            raise PublishError(400, "Invalid trip updates.")
+        trips_changed = False
+        for entry_id, trip in trip_updates.items():
+            if entry_id not in entries or (trip is not None and not (
+                isinstance(trip, dict) and set(trip) == {"id", "title"}
+                and isinstance(trip["id"], str) and re.fullmatch(UUID, trip["id"])
+                and isinstance(trip["title"], str) and trip["title"].strip()
+            )):
+                raise PublishError(400, "Invalid published entry trip.")
+            if entries[entry_id].get("trip") != trip:
+                entries[entry_id] = dict(entries[entry_id], trip=trip)
+                trips_changed = True
+
+        if (not reset and not removed and not trips_changed and not filled and not added and not updated and title == current["title"]
                 and header_image == current.get("headerImage")):
             return {"added": 0, "updated": 0, "unchanged": unchanged}
 

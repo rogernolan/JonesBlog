@@ -107,11 +107,11 @@ struct InstaBlogApp: App {
                 let store = WebsiteSettingsStore(database: runtime.database)
                 do {
                     if let connection = try await store.load(for: blogID).connection() {
-                        try await WebsitePublishingService(configuration: connection).fillMissingCountries(for: blogID, store: store)
+                        try await WebsitePublishingService(configuration: connection).refreshPublishedMetadata(for: blogID, store: store)
                     }
                 } catch {
                     guard !Task.isCancelled else { return }
-                    AppTelemetry.log("Published country refresh failed", category: "publishing", level: .error, error: error)
+                    AppTelemetry.log("Published website metadata refresh failed", category: "publishing", level: .error, error: error)
                 }
             }
         case .bloggerSelectionRequired(let pending):

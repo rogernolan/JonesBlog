@@ -103,6 +103,32 @@ class PublisherTests(unittest.TestCase):
         self.post([entry(SECOND)])
         self.assertEqual(len(self.publisher.manifest(BLOG)["entries"]), 2)
 
+    def test_trip_links_follow_public_entries_and_support_metadata_only_updates(self):
+        trip = {"id": BLOG, "title": "Coast & Isles"}
+        self.post([entry(), entry(SECOND, "Second")])
+
+        def update(assignments):
+            self.publisher.publish(BLOG, {"expectedRevision": self.publisher.manifest(BLOG)["revision"],
+                                          "title": "Our Blog", "entries": [], "entryTrips": assignments})
+
+        update({FIRST: trip, SECOND: trip})
+        page = self.page()
+        self.assertLess(page.index(">Trips<"), page.index(">All posts<"))
+        self.assertLess(page.index(">All posts<"), page.index(">Coast &amp; Isles<"))
+        self.assertLess(page.index(">Coast &amp; Isles<"), page.index(">Countries<"))
+        self.assertEqual(page.count(f'href="?trip={BLOG}"'), 1)
+        before = self.publisher.manifest(BLOG)
+        update({FIRST: trip})
+        self.assertEqual(self.publisher.manifest(BLOG), before)
+        self.post([entry(text="Updated from an older client")])
+        self.assertEqual(self.publisher.manifest(BLOG)["entryTrips"], {FIRST: trip, SECOND: trip})
+        update({FIRST: None})
+        self.assertIn("Coast &amp; Isles", self.page())
+        update({SECOND: None})
+        self.assertNotIn("Coast &amp; Isles", self.page())
+        with self.assertRaises(PublishError):
+            update({"unpublished": trip})
+
     def test_failed_snapshot_does_not_change_page_or_manifest(self):
         self.post([entry()])
         previous_page = self.page()
@@ -221,6 +247,24 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(page.count(feed_link), 1)
         self.assertIn(f'</h1>{feed_link}<h2 id="countries">Countries</h2>', page)
         self.assertIn(f'id="entry-{FIRST}"', page)
+
+    def test_entry_switch_adds_trip_and_withdrawing_last_post_removes_it(self):
+        api = self.url + f"/api/blogs/{BLOG}/entries"
+        headers = {"Authorization": "Bearer test-publishing-key", "Content-Type": "application/json"}
+        trip = {"id": BLOG, "title": "Coast & Isles"}
+        for action, key, visible in [("publish", FIRST, True), ("publish", SECOND, True),
+                                     ("withdraw", FIRST, True), ("withdraw", SECOND, False)]:
+            revision = self.server.publisher.manifest(BLOG)["revision"]
+            payload = {"expectedRevision": revision, "title": "Our Blog", "entries": []}
+            if action == "publish":
+                payload.update(entries=[entry(key)], entryTrips={key: trip})
+            with urlopen(Request(f"{api}/{key}/{action}", json.dumps(payload).encode(), headers)) as response:
+                self.assertEqual(response.status, 200)
+            with urlopen(self.url + f"/blogs/{BLOG}/") as response:
+                page = response.read().decode()
+            self.assertEqual(f'href="?trip={BLOG}"' in page, visible)
+            if visible:
+                self.assertLess(page.index(">RSS feed<"), page.index(">Trips<"))
 
     def test_feed_escapes_text_and_uses_the_journal_excerpt(self):
         title = "Coast < café & friends"
