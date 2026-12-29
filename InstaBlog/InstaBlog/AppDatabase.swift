@@ -205,6 +205,10 @@ nonisolated enum AppDatabase {
                 ) STRICT
                 """)
         }
+        migrator.registerMigration("013 Add per-entry website publication") { db in
+            try db.execute(sql: "ALTER TABLE blogItems ADD COLUMN isPublished INTEGER NOT NULL DEFAULT 0")
+            try db.execute(sql: "ALTER TABLE blogItems ADD COLUMN publicationUnconfirmed INTEGER NOT NULL DEFAULT 0")
+        }
         return migrator
     }()
 

@@ -1,12 +1,6 @@
 import CryptoKit
 import Foundation
 
-nonisolated struct WebsitePublicationSelection: Sendable {
-    let blogID: UUID
-    let title: String
-    let days: [DayPostDisplay]
-}
-
 nonisolated struct WebsiteEntrySnapshot: Sendable {
     let item: BlogItemDisplay
     let pins: [PostMapPin]

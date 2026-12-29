@@ -103,12 +103,12 @@ class InstaBlogUITestCase: XCTestCase {
         XCTAssertEqual(caption.value as? String, expectedCaption)
     }
 
-    func waitForPredicate(_ predicate: NSPredicate, on element: XCUIElement) -> Bool {
+    func waitForPredicate(_ predicate: NSPredicate, on element: XCUIElement, timeout: TimeInterval? = nil) -> Bool {
         let expectation = XCTNSPredicateExpectation(
             predicate: predicate,
             object: element
         )
-        return XCTWaiter.wait(for: [expectation], timeout: uiLoadTimeout) == .completed
+        return XCTWaiter.wait(for: [expectation], timeout: timeout ?? uiLoadTimeout) == .completed
     }
 }
 

@@ -51,6 +51,8 @@ nonisolated struct BlogItem: Codable, Hashable, Identifiable, Sendable {
     var altitude: Double?
     var showElevation: Bool = false
     var showMap: Bool = false
+    var isPublished: Bool = false
+    var publicationUnconfirmed: Bool = false
     var locationName: String?
     var countryCode: String?
     var weatherTemperatureCelsius: Double?
@@ -63,7 +65,7 @@ nonisolated extension BlogItem {
         case id, blogID, authorID, lastEditorID, blogText, createdAt, updatedAt, lastEditedAt
         case itemDate, itemTimeZoneIdentifier, localDay, latitude, longitude, altitude
         case showElevation, showMap, locationName, countryCode, weatherTemperatureCelsius
-        case weatherConditionCode, deletedAt
+        case weatherConditionCode, deletedAt, isPublished, publicationUnconfirmed
     }
 
     init(from decoder: Decoder) throws {
@@ -85,6 +87,8 @@ nonisolated extension BlogItem {
         showElevation = try values.decodeIfPresent(Bool.self, forKey: .showElevation)
             ?? (altitude.map { $0 > 800 && $0.isFinite } ?? false)
         showMap = try values.decodeIfPresent(Bool.self, forKey: .showMap) ?? false
+        isPublished = try values.decodeIfPresent(Bool.self, forKey: .isPublished) ?? false
+        publicationUnconfirmed = try values.decodeIfPresent(Bool.self, forKey: .publicationUnconfirmed) ?? false
         locationName = try values.decodeIfPresent(String.self, forKey: .locationName)
         countryCode = try values.decodeIfPresent(String.self, forKey: .countryCode)
         weatherTemperatureCelsius = try values.decodeIfPresent(Double.self, forKey: .weatherTemperatureCelsius)

@@ -4,14 +4,6 @@ nonisolated struct WebsitePublishResult: Decodable, Sendable {
     let added: Int
     let updated: Int
     let unchanged: Int
-    var headerUpdated = false
-
-    private enum CodingKeys: String, CodingKey { case added, updated, unchanged }
-
-    var message: String {
-        let entries = "\(added) added, \(updated) updated, \(unchanged) unchanged."
-        return headerUpdated ? "Blog header updated. \(entries)" : entries
-    }
 }
 
 nonisolated enum WebsiteHeaderChange: Encodable, Sendable {
@@ -59,8 +51,9 @@ nonisolated struct WebsitePublishingService: Sendable {
         let headerImage: String?
         let supportsHeaderChanges: Bool
         let missingCountries: [String]?
+        let entryPublishing: Bool
 
-        private enum CodingKeys: String, CodingKey { case revision, title, entries, headerImage, missingCountries }
+        private enum CodingKeys: String, CodingKey { case revision, title, entries, headerImage, missingCountries, entryPublishing }
 
         init(from decoder: any Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -70,6 +63,7 @@ nonisolated struct WebsitePublishingService: Sendable {
             headerImage = try values.decodeIfPresent(String.self, forKey: .headerImage)
             supportsHeaderChanges = values.contains(.headerImage)
             missingCountries = try values.decodeIfPresent([String].self, forKey: .missingCountries)
+            entryPublishing = try values.decodeIfPresent(Bool.self, forKey: .entryPublishing) ?? false
         }
     }
 
@@ -91,10 +85,6 @@ nonisolated struct WebsitePublishingService: Sendable {
             try values.encodeIfPresent(headerImage, forKey: .headerImage)
             try values.encodeIfPresent(countries, forKey: .countries)
         }
-    }
-
-    func websiteURL(for blogID: UUID) -> URL {
-        configuration.serverURL.appending(path: "blogs/\(blogID.uuidString.lowercased())/")
     }
 
     func fillMissingCountries(for blogID: UUID, store: WebsiteSettingsStore) async throws {
@@ -144,49 +134,38 @@ nonisolated struct WebsitePublishingService: Sendable {
         return data
     }
 
-    func publish(
-        _ selection: WebsitePublicationSelection,
-        header: WebsiteHeaderChange? = nil,
-        mapImage: @Sendable ([PostMapPin]) async throws -> Data = { pins in
-            try await PostMapSnapshotter().imageData(for: pins)
-        }
-    ) async throws -> WebsitePublishResult {
-        let snapshots = try await JournalMutationRunner.run {
-            try WebsitePostRenderer.snapshots(days: selection.days)
-        }
-        let path = "api/blogs/\(selection.blogID.uuidString.lowercased())"
+    enum EntryAction: String { case publish, edit, withdraw, check }
+
+    func changeEntry(_ action: EntryAction, id: UUID, blogID: UUID, settings: WebsiteSettingsDraft,
+                     item: BlogItemDisplay?) async throws -> Bool {
+        let path = "api/blogs/\(blogID.uuidString.lowercased())"
+        let key = id.uuidString.lowercased()
         let manifest: Manifest = try await request(path: path + "/manifest")
-        if header != nil, !manifest.supportsHeaderChanges {
-            throw WebsitePublishingError.message("Update the web server to change the header image.")
+        guard manifest.entryPublishing else {
+            throw WebsitePublishingError.message("Update the web server to enable per-entry publishing.")
         }
-        let changedHeader: WebsiteHeaderChange? = header.flatMap { $0.filename == manifest.headerImage ? nil : $0 }
-        let changed = snapshots.filter { manifest.entries[$0.id] != $0.fingerprint }
-        let skipped = snapshots.count - changed.count
-        if changed.isEmpty, changedHeader == nil, manifest.title == selection.title {
-            return WebsitePublishResult(added: 0, updated: 0, unchanged: skipped)
-        }
+        if action == .check { return manifest.entries[key] != nil }
+        if action != .publish, manifest.entries[key] == nil { return false }
         var entries: [WebsiteEntryUpload] = []
-        for snapshot in changed {
-            try Task.checkCancellation()
-            let map = snapshot.item.showMap ? try await mapImage(snapshot.pins) : nil
-            var entry = try await JournalMutationRunner.run {
-                try WebsitePostRenderer.render(snapshot, mapImage: map)
-            }
+        if action != .withdraw {
+            guard let item, item.id == id else { throw WebsitePublishingError.message("The journal entry is unavailable.") }
+            let day = DayPostDisplay(date: item.date, localDay: "", route: [], blogItems: [item])
+            let snapshot = try await JournalMutationRunner.run { try WebsitePostRenderer.snapshots(days: [day])[0] }
+            if manifest.entries[key] == snapshot.fingerprint { return true }
+            let map = item.showMap ? try await PostMapSnapshotter().imageData(for: snapshot.pins) : nil
+            var entry = try await JournalMutationRunner.run { try WebsitePostRenderer.render(snapshot, mapImage: map) }
             if entry.country.isEmpty {
-                entry.country = await WebsiteSettingsStore.country(latitude: snapshot.item.latitude, longitude: snapshot.item.longitude) ?? ""
+                entry.country = await WebsiteSettingsStore.country(latitude: item.latitude, longitude: item.longitude) ?? ""
             }
-            entries.append(entry)
+            entries = [entry]
         }
-        let upload = Upload(expectedRevision: manifest.revision, title: selection.title,
-                            entries: entries, headerImage: changedHeader)
+        let upload = Upload(expectedRevision: manifest.revision, title: manifest.title ?? settings.title,
+                            entries: entries, headerImage: manifest.revision == nil ? settings.header : nil)
         let body = try await JournalMutationRunner.run { try JSONEncoder().encode(upload) }
-        guard body.count <= 64 * 1_024 * 1_024 else {
-            throw WebsitePublishingError.message("This post is too large. Select a smaller date range and try again.")
-        }
-        let result: WebsitePublishResult = try await request(path: path + "/publish", body: body)
-        return WebsitePublishResult(added: result.added, updated: result.updated,
-                                    unchanged: result.unchanged + skipped, headerUpdated: changedHeader != nil)
+        let _: WebsitePublishResult = try await request(path: path + "/entries/\(key)/\(action.rawValue)", body: body)
+        return action != .withdraw
     }
+
 
     private func request<Response: Decodable>(path: String, body: Data? = nil) async throws -> Response {
         var request = URLRequest(url: configuration.serverURL.appending(path: path))
@@ -203,7 +182,7 @@ nonisolated struct WebsitePublishingService: Sendable {
             case 401:
                 throw WebsitePublishingError.message("Check the publishing key in Settings → Configure web server.")
             case 409:
-                throw WebsitePublishingError.message("Another device changed the website. Tap Post again to refresh and retry.")
+                throw WebsitePublishingError.message("Another device changed the website. Please retry.")
             case 413:
                 throw WebsitePublishingError.message("This post is too large. Select a smaller date range and try again.")
             default:

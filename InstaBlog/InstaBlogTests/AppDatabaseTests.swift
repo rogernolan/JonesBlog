@@ -23,6 +23,8 @@ struct AppDatabaseTests {
             let showMap = try Int.fetchOne(db, sql: "SELECT showMap FROM blogItems WHERE id = 'item'")
             let text = try String.fetchOne(db, sql: "SELECT blogText FROM blogItems WHERE id = 'item'")
             #expect(showMap == 0)
+            #expect(try Int.fetchOne(db, sql: "SELECT isPublished FROM blogItems WHERE id = 'item'") == 0)
+            #expect(try Int.fetchOne(db, sql: "SELECT publicationUnconfirmed FROM blogItems WHERE id = 'item'") == 0)
             #expect(text == "Preserve me")
         }
     }
@@ -130,6 +132,7 @@ struct AppDatabaseTests {
             "010 Round blog item altitude to whole meters",
             "011 Add blog item map visibility",
             "012 Add shared website settings",
+            "013 Add per-entry website publication",
         ])
     }
 

@@ -458,8 +458,6 @@ struct IPadShell: View {
                     DayPostShareView(
                         trips: trips,
                         recipientStore: recipientStore,
-                        blog: blog,
-                        websiteSettingsStore: journalService.map { WebsiteSettingsStore(database: $0.database) },
                         isLoadingTrips: isLoadingShareTrips,
                         embedsNavigationStack: false
                     )
@@ -751,6 +749,7 @@ struct IPadShell: View {
                 try await JournalMutationRunner.run {
                     try journalService.updateBlogItem(request)
                 }
+                try await journalService.refreshPublicationIfNeeded(id: request.id)
                 journalPath.removeAll {
                     let item: BlogItemDisplay
                     switch $0 {
@@ -782,6 +781,7 @@ struct IPadShell: View {
                 try await JournalMutationRunner.run {
                     try journalService.updateBlogItemText(id: id, blogText: blogText)
                 }
+                try await journalService.refreshPublicationIfNeeded(id: id)
                 journalPath.removeAll {
                     let item: BlogItemDisplay
                     switch $0 {
@@ -846,6 +846,7 @@ struct IPadShell: View {
         guard let journalService else { return }
         Task {
             do {
+                try await journalService.refreshPublicationIfNeeded(id: item.id, deleting: true)
                 try await JournalMutationRunner.run {
                     try journalService.deleteBlogItem(id: item.id)
                 }

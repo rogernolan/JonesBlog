@@ -211,6 +211,8 @@ nonisolated enum DevelopmentCloudKitSchemaBootstrapper {
                     altitude: 1_200,
                     showElevation: true,
                     showMap: true,
+                    isPublished: false,
+                    publicationUnconfirmed: false,
                     locationName: "Schema Bootstrap",
                     countryCode: "GB",
                     weatherTemperatureCelsius: 1,

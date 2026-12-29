@@ -67,11 +67,19 @@ footer img { width: 110px; height: 20px; border-radius: 0; margin-bottom: 8px; }
 .viewer figcaption { flex: none; max-width: 100%; }
 @media (max-width: 480px) { main { --entry-padding: 16px; padding: 0 12px 40px; } }
 .blog { display: grid; max-width: 1500px; grid-template-columns: minmax(0, 1fr) minmax(0, 4fr); column-gap: 28px; }
-.blog nav { grid-area: 1 / 1 / 3 / 2; padding-top: 18px; }
+.sidebar { display: contents; }
+.blog nav { padding-top: 18px; }
+.weather-credit { font-size: .625rem; line-height: 1.4; }
+.weather-credit img { margin-bottom: 2px; }
 @media (min-width: 701px) {
-    .blog nav { position: sticky; top: 0; align-self: start; max-height: 100dvh; overflow-y: auto; }
+    .blog { grid-template-rows: auto 1fr; padding-bottom: 0; }
+    .blog .entries { padding-bottom: 60px; }
+    .sidebar { grid-area: 1 / 1 / 3 / 2; display: flex; flex-direction: column; position: sticky; top: 0; align-self: start; height: 100dvh; padding-bottom: 12px; }
+    .sidebar nav { overflow-y: auto; }
+    .sidebar .weather-credit { margin-top: auto; padding-top: 12px; }
 }
 .blog nav h1 { text-align: left; }
+.blog nav a { display: block; width: fit-content; color: #984b09; }
 .blog nav h2 { font-size: 1.18rem; color: #494949; margin: 1.4rem 0 .5rem; }
 .blog nav button { display: block; max-width: 100%; padding: .45rem .6rem; border: 0; background: transparent; color: #984b09; text-align: left; text-decoration: underline; text-underline-offset: .15em; font: inherit; cursor: pointer; }
 .blog nav button[aria-pressed=true] { font-weight: bold; background: #e7e4dc; border-radius: .3rem; }
@@ -88,6 +96,7 @@ footer img { width: 110px; height: 20px; border-radius: 0; margin-bottom: 8px; }
     .blog nav h2 { display: inline; margin-right: .5em; }
     .blog nav select { display: inline-block; }
     .blog nav button { display: none; }
+    .sidebar .weather-credit { order: 1; margin-top: 16px; }
 }
 """
 
@@ -109,13 +118,14 @@ def document(title, body, header_image=None, navigation=""):
         header = f'<header>{heading}<img src="assets/{header_image}" alt=""></header>'
     else:
         header = f'<header class="gradient-header">{heading}</header>'
+    credit = ('<footer class="weather-credit"><img src="apple-weather.png" alt="Apple Weather">'
+              '<a href="https://developer.apple.com/weatherkit/data-source-attribution/">Weather data sources</a></footer>')
+    sidebar = f'<aside class="sidebar">{navigation}{credit}</aside>' if navigation else ''
     return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             f'<title>{html.escape(title)}</title><style>{CSS}</style></head>'
-            f'<body><main class="{"blog" if navigation else "index"}">{header}{navigation}<div class="entries">' + body +
-            '<footer><img src="apple-weather.png" alt="Apple Weather">'
-            '<a href="https://developer.apple.com/weatherkit/data-source-attribution/">Weather data sources</a>'
-            f'</footer></div></main><script>{GALLERY_SCRIPT}</script></body></html>')
+            f'<body><main class="{"blog" if navigation else "index"}">{header}{sidebar}<div class="entries">' + body +
+            ('' if navigation else credit) + f'</div></main><script>{GALLERY_SCRIPT}</script></body></html>')
 
 
 class ExcerptParser(HTMLParser):
@@ -196,7 +206,7 @@ class PublishError(Exception):
         super().__init__(message)
 
 
-def blog_page(manifest):
+def blog_page(manifest, feed_path=None):
     countries = set()
     unknown = 0
     posts = []
@@ -219,7 +229,8 @@ def blog_page(manifest):
         pressed = "true" if value == "*" else "false"
         buttons.append(f'<button value="{value}" aria-pressed="{pressed}">{label}</button>')
         options.append(f'<option value="{value}">{label}</option>')
-    navigation = (f'<nav aria-labelledby="countries"><h1>{html.escape(manifest["title"])}</h1><h2 id="countries">Countries</h2>'
+    feed_link = f'<a href="{html.escape(feed_path)}">RSS feed</a>' if feed_path else ''
+    navigation = (f'<nav aria-labelledby="countries"><h1>{html.escape(manifest["title"])}</h1>{feed_link}<h2 id="countries">Countries</h2>'
                   + ''.join(buttons) + '<select aria-labelledby="countries">' + ''.join(options) + '</select></nav>')
     return document(manifest["title"], "\n".join(posts), manifest.get("headerImage"), navigation)
 
@@ -228,6 +239,14 @@ class Publisher:
     def __init__(self, directory):
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True)
+        # Finish conversion before accepting any public requests. Each blog's
+        # active revision is also its durable migration marker.
+        for blog in self.directory.iterdir():
+            if re.fullmatch(UUID, blog.name):
+                current = self.current(blog.name)
+                if current["revision"] and not current.get("entryPublishing"):
+                    self.publish(blog.name, {"expectedRevision": current["revision"],
+                                             "title": current["title"], "entries": []}, reset=True)
 
     def current(self, blog_id):
         path = self.directory / blog_id / "current" / "manifest.json"
@@ -238,22 +257,24 @@ class Publisher:
     def manifest(self, blog_id):
         current = self.current(blog_id)
         return {"revision": current["revision"], "title": current["title"],
+                "entryPublishing": True,
                 "headerImage": current.get("headerImage"),
                 "missingCountries": [key for key, entry in current["entries"].items() if not entry.get("country")],
                 "entries": {key: value["fingerprint"] for key, value in current["entries"].items()}}
 
-    def publish(self, blog_id, request):
+    def publish(self, blog_id, request, *, reset=False, withdraw=None):
         if not isinstance(request, dict):
             raise PublishError(400, "Expected a publishing request.")
         current = self.current(blog_id)
         if "expectedRevision" not in request or request["expectedRevision"] != current["revision"]:
-            raise PublishError(409, "Another device changed the website. Tap Post again to refresh and retry.")
+            raise PublishError(409, "Another device changed the website. Refresh and retry.")
         title, incoming = request.get("title"), request.get("entries")
         if not isinstance(title, str) or not title.strip() or len(title) > 500:
             raise PublishError(400, "A blog title is required (up to 500 characters).")
         if not isinstance(incoming, list):
             raise PublishError(400, "Entries must be a list.")
-        entries = dict(current["entries"])
+        entries = {} if reset else dict(current["entries"])
+        removed = entries.pop(withdraw, None) is not None
         countries = request.get("countries", {})
         if not isinstance(countries, dict):
             raise PublishError(400, "Invalid country updates.")
@@ -324,7 +345,7 @@ class Publisher:
             entries[entry_id] = {key: entry[key] for key in ("fingerprint", "date", "html")}
             entries[entry_id]["country"] = country
 
-        if (not filled and not added and not updated and title == current["title"]
+        if (not reset and not removed and not filled and not added and not updated and title == current["title"]
                 and header_image == current.get("headerImage")):
             return {"added": 0, "updated": 0, "unchanged": unchanged}
 
@@ -341,7 +362,7 @@ class Publisher:
         revision = uuid.uuid4().hex
         snapshot = blog / "revisions" / revision
         snapshot.mkdir(parents=True)
-        manifest = {"revision": revision, "title": title, "headerImage": header_image, "entries": entries}
+        manifest = {"entryPublishing": True, "revision": revision, "title": title, "headerImage": header_image, "entries": entries}
         try:
             (snapshot / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
             (snapshot / "index.html").write_text(blog_page(manifest), encoding="utf-8")
@@ -464,16 +485,12 @@ class Handler(BaseHTTPRequestHandler):
                 manifest = self.server.publisher.current(match[1])
                 if manifest["revision"] is None:
                     raise FileNotFoundError
-                data = blog_page(manifest).encode()
+                blog_path = f"/blogs/{match[1]}/rss.xml"
+                data = blog_page(manifest, blog_path).encode()
                 if MAP_LINK.search(data) and self.server.mapkit_token():
                     data = MAP_LINK.sub(rb'\g<1>/map?', data)
-                blog_path = f"/blogs/{match[1]}/rss.xml"
                 discovery = f'<link rel="alternate" type="application/rss+xml" title="RSS" href="{blog_path}">'
                 data = data.replace(b"</head>", discovery.encode() + b"</head>", 1)
-                footer, separator, tail = data.rpartition(b"</footer>")
-                if separator:
-                    feed_link = f' <a href="{blog_path}">RSS feed</a>'
-                    data = footer + feed_link.encode() + separator + tail
                 self.reply(200, data, "text/html; charset=utf-8")
             elif match := re.fullmatch(rf"/blogs/({UUID})/rss\.xml", path):
                 publication = self.server.publisher.current(match[1])
@@ -481,6 +498,11 @@ class Handler(BaseHTTPRequestHandler):
                     raise FileNotFoundError
                 self.reply(200, rss_document(publication, self.blog_url(match[1])), "application/rss+xml; charset=utf-8")
             elif match := re.fullmatch(f"/blogs/({UUID})/assets/({ASSET})", path):
+                current = self.server.publisher.current(match[1])
+                if current.get("headerImage") != match[2] and not any(
+                    f'src="assets/{match[2]}"' in entry["html"] for entry in current["entries"].values()
+                ):
+                    raise FileNotFoundError
                 data = (self.server.publisher.directory / match[1] / "assets" / match[2]).read_bytes()
                 self.reply(200, data, "image/jpeg" if match[2].endswith(".jpg") else "image/png")
             else:
@@ -492,7 +514,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(500, {"error": "The published content could not be read."})
 
     def do_POST(self):
-        match = re.fullmatch(f"/api/blogs/({UUID})/publish", urlsplit(self.path).path)
+        match = re.fullmatch(f"/api/blogs/({UUID})/(publish|entries/({UUID})/(publish|edit|withdraw))", urlsplit(self.path).path)
         if not match:
             self.reply(404, {"error": "Not found."})
             return
@@ -507,7 +529,22 @@ class Handler(BaseHTTPRequestHandler):
                 raise PublishError(400, "The upload was interrupted. Please retry.")
             request = json.loads(raw)
             with self.server.publish_lock:
-                result = self.server.publisher.publish(match[1], request)
+                if not isinstance(request, dict):
+                    raise PublishError(400, "Expected a publishing request.")
+                incoming = request.get("entries")
+                if match[3]:
+                    if match[4] == "withdraw":
+                        valid = incoming == []
+                    else:
+                        valid = (isinstance(incoming, list) and len(incoming) == 1 and
+                                 isinstance(incoming[0], dict) and incoming[0].get("id") == match[3])
+                    if not valid:
+                        raise PublishError(400, "Expected only the selected entry.")
+                    if match[4] == "edit" and match[3] not in self.server.publisher.current(match[1])["entries"]:
+                        raise PublishError(409, "This entry was withdrawn.")
+                elif incoming:
+                    raise PublishError(409, "Update InstaBlog to publish individual entries.")
+                result = self.server.publisher.publish(match[1], request, withdraw=match[3] if match[4] == "withdraw" else None)
             self.reply(200, result)
         except PublishError as error:
             logging.warning("Publish rejected: %s", error)

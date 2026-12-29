@@ -53,109 +53,27 @@ final class InstaBlogWebsitePublishingUITests: InstaBlogUITestCase {
     }
 
     @MainActor
-    func testPublishToLocalServerAndRepostUnchanged() throws {
+    func testPublishAndWithdrawFromDetail() throws {
         guard let server = ProcessInfo.processInfo.environment["INSTABLOG_WEBSITE_TEST_SERVER"] else {
             throw XCTSkip("Local publishing integration server is not configured.")
         }
         let app = makeApp()
-        app.launchEnvironment["INSTABLOG_UI_TEST_WEBSITE_ACCOUNT"] = "ui-test-publishing"
-        app.launchArguments.append(contentsOf: [
-            "-ui-testing-seed-website-publishing", "-ui-testing-open-tab=settings",
-            "-ui-testing-reference-date", "2026-06-20T12:00:00Z"
-        ])
-        app.launch()
-        configureServer(server, in: app)
-        let share = app.buttons["Share"]
-        if app.buttons["Show menu"].exists {
-            tapDismissingSavePassword(app.buttons["Show menu"], revealing: share, in: app)
-        }
-        let generate = app.buttons["Generate shared post"]
-        tapDismissingSavePassword(share, revealing: generate, in: app)
-        XCTAssertFalse(app.buttons["Configure web server"].exists)
-        XCTAssertFalse(app.buttons["Website publishing"].exists)
-        let post = app.buttons["Post to website"]
-        tapDismissingSavePassword(generate, revealing: post, in: app)
-        XCTAssertTrue(app.webViews.staticTexts["A quiet morning in the harbour before the day's notes."].waitForExistence(timeout: uiLoadTimeout))
-        dismissSavePasswordIfPresent(using: savePasswordDismissButton(in: app))
-        XCTAssertTrue(waitForPredicate(NSPredicate(format: "isHittable == true"), on: post))
-        let preview = XCTAttachment(screenshot: app.screenshot())
-        preview.name = "Website publishing preview"
-        preview.lifetime = .keepAlways
-        add(preview)
-        post.tap()
-        let result = app.alerts["Website updated"]
-        XCTAssertTrue(result.waitForExistence(timeout: 30))
-        result.buttons["Done"].tap()
-        post.tap()
-        XCTAssertTrue(result.waitForExistence(timeout: 30))
-        XCTAssertTrue(result.staticTexts["0 added, 0 updated, 1 unchanged."].exists)
-        result.buttons["Done"].tap()
-        app.buttons["Cancel"].tap()
-
-        app.buttons["Yesterday"].tap()
-        generate.tap()
-        XCTAssertTrue(post.waitForExistence(timeout: uiLoadTimeout))
-        post.tap()
-        XCTAssertTrue(result.waitForExistence(timeout: 30))
-        XCTAssertTrue(result.staticTexts["1 added, 0 updated, 0 unchanged."].exists)
-        result.buttons["Done"].tap()
-        app.buttons["Cancel"].tap()
-
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "End date,")).firstMatch.tap()
-        let day20 = app.datePickers.buttons.matching(
-            NSPredicate(format: "label CONTAINS %@ OR label == %@", "20 June", "20")
-        ).firstMatch
-        XCTAssertTrue(day20.waitForExistence(timeout: uiLoadTimeout))
-        day20.tap()
-        XCTAssertTrue(generate.waitForExistence(timeout: uiLoadTimeout))
-        generate.tap()
-        XCTAssertTrue(post.waitForExistence(timeout: uiLoadTimeout))
-        post.tap()
-        XCTAssertTrue(result.waitForExistence(timeout: 30))
-        XCTAssertTrue(result.staticTexts["0 added, 0 updated, 2 unchanged."].exists)
-        result.buttons["Done"].tap()
-    }
-
-    @MainActor
-    func testPostingDisablesPreviewActionsUntilUploadFinishes() throws {
-        let environment = ProcessInfo.processInfo.environment
-        guard environment["INSTABLOG_WEBSITE_TEST_SLOW_POST"] == "1",
-              let server = environment["INSTABLOG_WEBSITE_TEST_SERVER"] else {
-            throw XCTSkip("A local server that delays the first upload is required.")
-        }
-        let app = makeApp()
         app.launchEnvironment["INSTABLOG_UI_TEST_WEBSITE_ACCOUNT"] = UUID().uuidString
-        let arguments = app.launchArguments + [
-            "-ui-testing-seed-website-publishing",
-            "-ui-testing-reference-date", "2026-06-20T12:00:00Z"
-        ]
+        let arguments = app.launchArguments + ["-ui-testing-seed-inline-editing"]
         app.launchArguments = arguments + ["-ui-testing-open-tab=settings"]
         app.launch()
         configureServer(server, in: app)
-
         app.terminate()
         app.launchEnvironment["INSTABLOG_UI_TEST_SHARED_SERVER_ADDRESS"] = server
-        app.launchArguments = arguments + ["-ui-testing-open-tab=share"]
+        app.launchArguments = arguments + ["-ui-testing-open-detail"]
         app.launch()
-        let generate = app.buttons["Generate shared post"]
-        XCTAssertTrue(generate.waitForExistence(timeout: uiLoadTimeout))
-        let post = app.buttons["Post to website"]
-        tapDismissingSavePassword(generate, revealing: post, in: app)
-
-        post.tap()
-        XCTAssertTrue(waitForPredicate(NSPredicate(format: "isEnabled == false"), on: post))
-        let otherActions = ["Cancel", "Copy", "Email"].map { app.buttons[$0] }
-        for button in otherActions {
-            XCTAssertTrue(button.exists)
-            XCTAssertFalse(button.isEnabled)
-        }
-
-        let result = app.alerts["Website updated"]
-        XCTAssertTrue(result.waitForExistence(timeout: 30))
-        result.buttons["Done"].tap()
-        for button in otherActions + [post] {
-            XCTAssertTrue(button.isEnabled)
-        }
+        let control = app.switches["Publish to web"]
+        XCTAssertTrue(control.waitForExistence(timeout: uiLoadTimeout))
+        let handle = control.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5))
+        handle.tap()
+        XCTAssertTrue(waitForPredicate(NSPredicate(format: "value == '1' AND enabled == true"), on: control, timeout: 30))
+        handle.tap()
+        XCTAssertTrue(waitForPredicate(NSPredicate(format: "value == '0' AND enabled == true"), on: control, timeout: 30))
     }
 
     @MainActor
