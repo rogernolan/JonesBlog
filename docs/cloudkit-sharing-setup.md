@@ -51,7 +51,7 @@ Suggested owner/invitee test:
 5. Verify the owner receives the writes and photo bytes, then edit on the owner device and verify the invitee receives those changes.
 6. Relaunch both devices and repeat a write after an offline/online transition.
 
-The current Manage Sharing control is a placeholder; participant-management UI is not yet complete.
+Verify that **Manage Sharing** opens the existing share on both devices. The owner can manage participants, and the invited user can leave the share.
 
 ## Photo sync tests
 
