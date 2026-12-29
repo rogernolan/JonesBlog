@@ -169,6 +169,8 @@ Status: Accepted for v1
 
 CloudKit sharing should be used for Blog collaboration. `Blog` is the CloudKit share root. Prefer the default CloudKit zone for v1 if SQLiteData sharing supports it; if CloudKit sharing requires a custom zone, use the simplest Blog-scoped custom zone needed to make sharing correct. A Blog owner creates the shared Blog, presents the native sharing UI, and invited Bloggers accept the share. In v1, all accepted Bloggers have read/write access to all Blog child records. The product model has no private BlogItems.
 
+Manage Sharing loads the existing share from CloudKit and opens the native sharing controller. The app reads from the owner's private database or the invited Blogger's shared database. If the share is unavailable, Settings offers a retry.
+
 `AppWorkspace` is device-local within each store and selects the Blog currently shown by that store. `AppBlogIdentity` is also store-local and maps a Blog to the local Blogger identity. Neither table is registered with SyncEngine or included in a Blog share. The local-only store is never attached to a CloudKit metadatabase, so its workspace and identity can never be uploaded.
 
 If an `AppBlogIdentity` references a Blogger that is no longer present, startup must not guess another identity or crash. The app blocks normal workspace startup and asks the user to choose from the Bloggers still available for that Blog, with an option to create a new Blogger. The chosen or newly created Blogger is persisted to `AppBlogIdentity` before journal and CloudKit services start.

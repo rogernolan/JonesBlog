@@ -10,6 +10,23 @@ nonisolated enum BlogShareState: Equatable {
     case error(message: String)
 }
 
+nonisolated enum BlogShareAction {
+    case share
+    case manage
+}
+
+nonisolated enum PreparedBlogShare: Identifiable {
+    case new(SharedRecord)
+    case existing(CKShare, CKContainer)
+
+    var id: CKRecord.ID {
+        switch self {
+        case .new(let record): record.id
+        case .existing(let share, _): share.recordID
+        }
+    }
+}
+
 nonisolated struct BlogShareMetadata: Equatable {
     var isShared: Bool
     var currentUserIsOwner: Bool
@@ -46,7 +63,7 @@ protocol BlogSharingServiceProtocol: Sendable {
     func synchronizeCloudState() async
     func recoverSharedJournalRelationships() async
     func shareState(for blogID: Blog.ID) async -> BlogShareState
-    func prepareShare(for blogID: Blog.ID, title: String) async throws -> SharedRecord
+    func prepareShare(for blogID: Blog.ID, title: String, action: BlogShareAction) async throws -> PreparedBlogShare
     func isMeaningfulBlog(_ blogID: Blog.ID) async throws -> Bool
     func acceptShare(_ metadata: CKShare.Metadata) async throws -> AcceptedBlog
     func updateDisplayName(_ displayName: String, bloggerID: Blogger.ID) async throws
@@ -67,17 +84,25 @@ final class BlogSharingService: BlogSharingServiceProtocol {
     private let synchronizationGate: CloudSynchronizationGate
     private let accountStatus: () async throws -> CKAccountStatus
     private let createShare: (Blog, String) async throws -> SharedRecord
+    private let fetchRecord: (CKRecord.ID, CKDatabase.Scope) async throws -> CKRecord
 
     var sharingSyncEngine: SyncEngine? { syncEngine }
 
     init(
         persistence: AppPersistence,
         accountStatus: (() async throws -> CKAccountStatus)? = nil,
-        createShare: ((Blog, String) async throws -> SharedRecord)? = nil
+        createShare: ((Blog, String) async throws -> SharedRecord)? = nil,
+        fetchRecord: ((CKRecord.ID, CKDatabase.Scope) async throws -> CKRecord)? = nil
     ) {
         self.database = persistence.database
         self.syncEngine = persistence.syncEngine
         self.synchronizationGate = persistence.synchronizationGate
+        self.fetchRecord = fetchRecord ?? { recordID, scope in
+            guard let identifier = AppCloudKitConfiguration.containerIdentifier else {
+                throw BlogSharingUnavailableError()
+            }
+            return try await CKContainer(identifier: identifier).database(with: scope).record(for: recordID)
+        }
         self.accountStatus = accountStatus ?? {
             guard let identifier = AppCloudKitConfiguration.containerIdentifier else {
                 return .couldNotDetermine
@@ -241,21 +266,22 @@ final class BlogSharingService: BlogSharingServiceProtocol {
     func shareState(for blogID: Blog.ID) async -> BlogShareState {
         do {
             try await requireAvailableAccount()
-            let share = try await database.read { db -> CKShare? in
+            let metadata = try await database.read { db in
                 let blog = try Blog.find(db, key: blogID)
-                return try SyncMetadata
-                    .find(blog.syncMetadataID)
-                    .select(\.share)
-                    .fetchOne(db)
-                    ?? nil
+                return try SyncMetadata.find(blog.syncMetadataID).fetchOne(db)
             }
-            guard let share else {
+            guard let metadata else {
                 return .notShared
+            }
+            let isOwner = metadata.ownerName == CKCurrentUserDefaultName
+            guard let share = metadata.share else {
+                if !isOwner { return .sharedParticipant }
+                return metadata.lastKnownServerRecord?.share == nil ? .notShared : .sharedOwner
             }
             let participant = share.currentUserParticipant
             return BlogShareMetadata(
                 isShared: true,
-                currentUserIsOwner: participant?.role == .owner,
+                currentUserIsOwner: isOwner,
                 currentUserCanWrite: participant?.permission == .readWrite
                     || share.publicPermission == .readWrite
             ).shareState
@@ -280,16 +306,40 @@ final class BlogSharingService: BlogSharingServiceProtocol {
         }
     }
 
-    func prepareShare(for blogID: Blog.ID, title: String) async throws -> SharedRecord {
+    func prepareShare(
+        for blogID: Blog.ID, title: String, action: BlogShareAction = .share
+    ) async throws -> PreparedBlogShare {
         AppTelemetry.record("Share preparation started", category: "cloud.sharing")
         do {
             try await requireAvailableAccount()
-            let blog = try await database.read { db in
-                try Blog.find(db, key: blogID)
+            let (blog, metadata) = try await database.read { db in
+                let blog = try Blog.find(db, key: blogID)
+                return (blog, try SyncMetadata.find(blog.syncMetadataID).fetchOne(db))
             }
-            let sharedRecord = try await createShare(blog, title)
-            AppTelemetry.record("Share preparation completed", category: "cloud.sharing")
-            return sharedRecord
+            if let metadata {
+                let isOwner = metadata.ownerName == CKCurrentUserDefaultName
+                if action == .manage || !isOwner || metadata.lastKnownServerRecord != nil || metadata.share != nil {
+                    let rootID = CKRecord.ID(
+                        recordName: metadata.recordName,
+                        zoneID: CKRecordZone.ID(zoneName: metadata.zoneName, ownerName: metadata.ownerName)
+                    )
+                    let scope: CKDatabase.Scope = isOwner ? .private : .shared
+                    let root = try await fetchRecord(rootID, scope)
+                    if let shareID = root.share?.recordID {
+                        guard let identifier = AppCloudKitConfiguration.containerIdentifier,
+                              let share = try await fetchRecord(shareID, scope) as? CKShare
+                        else { throw BlogSharingServiceError.existingShareUnavailable }
+                        AppTelemetry.record("Existing share loaded", category: "cloud.sharing")
+                        return .existing(share, CKContainer(identifier: identifier))
+                    }
+                }
+                guard isOwner else { throw BlogSharingServiceError.existingShareUnavailable }
+            }
+            // Manage Sharing must never initiate a new CloudKit share, even if the old share was removed.
+            guard action == .share else { throw BlogSharingServiceError.existingShareUnavailable }
+            let record = try await createShare(blog, title)
+            AppTelemetry.record("New share prepared", category: "cloud.sharing")
+            return .new(record)
         } catch {
             AppTelemetry.record(
                 "Share preparation failed",
@@ -784,10 +834,11 @@ nonisolated private struct SeedMedia: Hashable {
     }
 }
 
-enum BlogSharingServiceError: LocalizedError {
+enum BlogSharingServiceError: LocalizedError, Equatable {
     case emptyDisplayName
     case identityOutOfScope
     case sharedBlogNotFound
+    case existingShareUnavailable
     case readOnlyInvitation
     case cloudAccountUnavailable(message: String)
 
@@ -799,6 +850,8 @@ enum BlogSharingServiceError: LocalizedError {
             "The selected Blogger is no longer the active Blog identity."
         case .sharedBlogNotFound:
             "The accepted shared blog could not be found."
+        case .existingShareUnavailable:
+            "The existing share couldn’t be loaded. Try again to refresh sharing status."
         case .readOnlyInvitation:
             "This Blog invitation is read-only. Ask the owner for permission to make changes."
         case let .cloudAccountUnavailable(message):
@@ -825,7 +878,7 @@ final class UnavailableBlogSharingService: BlogSharingServiceProtocol {
         .unavailable(message: "Sign in to iCloud to share this Blog.")
     }
 
-    func prepareShare(for blogID: Blog.ID, title: String) async throws -> SharedRecord {
+    func prepareShare(for blogID: Blog.ID, title: String, action: BlogShareAction) async throws -> PreparedBlogShare {
         throw BlogSharingUnavailableError()
     }
 

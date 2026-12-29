@@ -98,8 +98,10 @@ struct SettingsView: View {
     @FocusState private var isEditingDisplayName: Bool
     @State private var shareState: BlogShareState = .notShared
     @State private var isLoadingShare = false
-    @State private var sharedRecord: SharedRecord?
+    @State private var preparedShare: PreparedBlogShare?
     @State private var didStopSharing = false
+    @State private var shouldSyncShareOnDismiss = false
+    @State private var sharingSheetError: SettingsAlert?
     @State private var alert: SettingsAlert?
     @State private var identity: SettingsIdentityModel
     @State private var archiveExport: BlogArchiveExport?
@@ -358,28 +360,51 @@ struct SettingsView: View {
                 }
             }
             .task { await reloadShareState() }
-            .sheet(item: $sharedRecord, onDismiss: {
+            .sheet(item: $preparedShare, onDismiss: {
+                if let sharingSheetError {
+                    alert = sharingSheetError
+                    self.sharingSheetError = nil
+                }
                 if didStopSharing {
                     didStopSharing = false
                     return
                 }
-                Task { await reloadShareState() }
-            }) { sharedRecord in
-                if let syncEngine = sharingService?.sharingSyncEngine {
-                    CloudSharingView(
-                        sharedRecord: sharedRecord,
-                        availablePermissions: BlogSharingService.availablePermissions,
-                        didStopSharing: {
-                            didStopSharing = true
-                            shareState = .notShared
-                        },
-                        syncEngine: syncEngine
-                    )
-                } else {
-                    ContentUnavailableView(
-                        "Sharing Unavailable",
-                        systemImage: "icloud.slash",
-                        description: Text("Cloud sharing is not available in this build.")
+                let shouldSync = shouldSyncShareOnDismiss
+                shouldSyncShareOnDismiss = false
+                Task { await reloadShareState(synchronize: shouldSync) }
+            }) { share in
+                switch share {
+                case .new(let sharedRecord):
+                    if let syncEngine = sharingService?.sharingSyncEngine {
+                        CloudSharingView(
+                            sharedRecord: sharedRecord,
+                            availablePermissions: BlogSharingService.availablePermissions,
+                            didStopSharing: {
+                                didStopSharing = true
+                                shareState = .notShared
+                            },
+                            syncEngine: syncEngine
+                        )
+                    } else {
+                        ContentUnavailableView(
+                            "Sharing Unavailable",
+                            systemImage: "icloud.slash",
+                            description: Text("Cloud sharing is not available in this build.")
+                        )
+                    }
+                case .existing(let share, let container):
+                    ExistingBlogSharingView(
+                        share: share,
+                        container: container,
+                        title: blog.title,
+                        didChange: { shouldSyncShareOnDismiss = true },
+                        didFail: { error in
+                            AppTelemetry.capture(error, message: "Share update failed", category: "cloud.sharing")
+                            sharingSheetError = SettingsAlert(
+                                title: "Could Not Update Sharing", message: error.localizedDescription
+                            )
+                            preparedShare = nil
+                        }
                     )
                 }
             }
@@ -525,10 +550,12 @@ struct SettingsView: View {
 
     private func sharingAction() {
         switch shareState {
-        case .notShared, .sharedOwner, .sharedParticipant:
-            Task { await prepareShare() }
+        case .notShared:
+            Task { await prepareShare(action: .share) }
+        case .sharedOwner, .sharedParticipant:
+            Task { await prepareShare(action: .manage) }
         case .error:
-            Task { await reloadShareState() }
+            Task { await reloadShareState(synchronize: true) }
         case .unavailable:
             if let message = presentation.alertMessage {
                 alert = SettingsAlert(title: "Sharing Unavailable", message: message)
@@ -536,23 +563,80 @@ struct SettingsView: View {
         }
     }
 
-    private func prepareShare() async {
+    private func prepareShare(action: BlogShareAction) async {
         guard let sharingService, !isLoadingShare else { return }
         isLoadingShare = true
         defer { isLoadingShare = false }
         do {
-            sharedRecord = try await sharingService.prepareShare(for: blog.id, title: blog.title)
+            preparedShare = try await sharingService.prepareShare(for: blog.id, title: blog.title, action: action)
         } catch {
             shareState = .error(message: error.localizedDescription)
-            alert = SettingsAlert(title: "Could Not Share Blog", message: error.localizedDescription)
+            alert = SettingsAlert(
+                title: action == .manage ? "Could Not Open Sharing" : "Could Not Share Blog",
+                message: error.localizedDescription
+            )
         }
     }
 
-    private func reloadShareState() async {
+    private func reloadShareState(synchronize: Bool = false) async {
         guard let sharingService, !isLoadingShare else { return }
         isLoadingShare = true
+        defer { isLoadingShare = false }
+        if synchronize {
+            await sharingService.synchronizeCloudState()
+        }
         shareState = await sharingService.shareState(for: blog.id)
-        isLoadingShare = false
+    }
+}
+
+private struct ExistingBlogSharingView: UIViewControllerRepresentable {
+    let share: CKShare
+    let container: CKContainer
+    let title: String
+    let didChange: () -> Void
+    let didFail: (any Error) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(view: self)
+    }
+
+    func makeUIViewController(context: Context) -> UICloudSharingController {
+        let controller = UICloudSharingController(share: share, container: container)
+        controller.availablePermissions = BlogSharingService.availablePermissions
+        controller.delegate = context.coordinator
+        return controller
+    }
+
+    func updateUIViewController(_ controller: UICloudSharingController, context: Context) {
+        context.coordinator.view = self
+    }
+
+    final class Coordinator: NSObject, UICloudSharingControllerDelegate {
+        var view: ExistingBlogSharingView
+
+        init(view: ExistingBlogSharingView) {
+            self.view = view
+        }
+
+        func itemTitle(for controller: UICloudSharingController) -> String? {
+            view.share[CKShare.SystemFieldKey.title] as? String ?? view.title
+        }
+
+        func itemThumbnailData(for controller: UICloudSharingController) -> Data? {
+            view.share[CKShare.SystemFieldKey.thumbnailImageData] as? Data
+        }
+
+        func cloudSharingControllerDidSaveShare(_ controller: UICloudSharingController) {
+            view.didChange()
+        }
+
+        func cloudSharingControllerDidStopSharing(_ controller: UICloudSharingController) {
+            view.didChange()
+        }
+
+        func cloudSharingController(_ controller: UICloudSharingController, failedToSaveShareWithError error: any Error) {
+            view.didFail(error)
+        }
     }
 }
 
@@ -798,7 +882,7 @@ private final class PreviewBlogSharingService: BlogSharingServiceProtocol {
         state
     }
 
-    func prepareShare(for blogID: Blog.ID, title: String) async throws -> SharedRecord {
+    func prepareShare(for blogID: Blog.ID, title: String, action: BlogShareAction) async throws -> PreparedBlogShare {
         throw PreviewSharingError()
     }
 

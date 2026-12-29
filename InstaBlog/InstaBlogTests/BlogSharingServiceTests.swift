@@ -79,6 +79,67 @@ struct BlogSharingServiceTests {
         #expect(shareCalls.count == 1)
     }
 
+    @MainActor
+    @Test func managingOwnerShareLoadsRootAndShareWithoutCreatingAnother() async throws {
+        let persistence = try AppPersistence(database: AppDatabase.makeTesting(), startImmediately: false)
+        let blog = try BlogBootstrapService(database: persistence.database).bootstrap().blog
+        let metadata = try await persistence.database.read { db in
+            try SyncMetadata.find(blog.syncMetadataID).fetchOne(db)
+        }
+        let rootMetadata = try #require(metadata)
+        let zoneID = CKRecordZone.ID(zoneName: rootMetadata.zoneName, ownerName: CKCurrentUserDefaultName)
+        let rootID = CKRecord.ID(recordName: rootMetadata.recordName, zoneID: zoneID)
+        let root = CKRecord(recordType: "blogs", recordID: rootID)
+        let share = CKShare(rootRecord: root, shareID: CKRecord.ID(recordName: "existing-share", zoneID: zoneID))
+        var fetchedIDs: [CKRecord.ID] = []
+        let service = BlogSharingService(
+            persistence: persistence,
+            accountStatus: { .available },
+            createShare: { _, _ in throw StubError.unexpectedShare },
+            fetchRecord: { recordID, scope in
+                #expect(scope == .private)
+                fetchedIDs.append(recordID)
+                return recordID == rootID ? root : share
+            }
+        )
+
+        let prepared = try await service.prepareShare(for: blog.id, title: blog.title, action: .manage)
+        guard case .existing(let loadedShare, _) = prepared else {
+            Issue.record("Expected to manage the existing share")
+            return
+        }
+        #expect(loadedShare.recordID == share.recordID)
+        #expect(fetchedIDs == [rootID, share.recordID])
+    }
+
+    @MainActor
+    @Test(arguments: [true, false])
+    func missingExistingShareNeverFallsBackToCreatingShare(isOwner: Bool) async throws {
+        let persistence = try AppPersistence(database: AppDatabase.makeTesting(), startImmediately: false)
+        let blog = try BlogBootstrapService(database: persistence.database).bootstrap().blog
+        let ownerName = isOwner ? CKCurrentUserDefaultName : "other-owner"
+        try await persistence.database.write { db in
+            try SyncMetadata.find(blog.syncMetadataID)
+                .update { $0.ownerName = #bind(ownerName) }
+                .execute(db)
+        }
+        let service = BlogSharingService(
+            persistence: persistence,
+            accountStatus: { .available },
+            createShare: { _, _ in throw StubError.unexpectedShare },
+            fetchRecord: { recordID, scope in
+                #expect(scope == (isOwner ? .private : .shared))
+                #expect(recordID.zoneID.ownerName == ownerName)
+                return CKRecord(recordType: "blogs", recordID: recordID)
+            }
+        )
+
+        #expect(await service.shareState(for: blog.id) == (isOwner ? .notShared : .sharedParticipant))
+        await #expect(throws: BlogSharingServiceError.existingShareUnavailable) {
+            _ = try await service.prepareShare(for: blog.id, title: blog.title, action: .manage)
+        }
+    }
+
     @Test @MainActor func unavailableSharingStillPersistsIdentityLocally() async throws {
         let database = try AppDatabase.makeInMemory()
         let workspace = try BlogBootstrapService(database: database).bootstrap()
