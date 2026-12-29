@@ -79,6 +79,7 @@ footer img { width: 110px; height: 20px; border-radius: 0; margin-bottom: 8px; }
     .sidebar .weather-credit { margin-top: auto; padding-top: 12px; }
 }
 .blog nav h1 { text-align: left; }
+.blog nav a { display: block; width: fit-content; color: #984b09; }
 .blog nav h2 { font-size: 1.18rem; color: #494949; margin: 1.4rem 0 .5rem; }
 .blog nav button { display: block; max-width: 100%; padding: .45rem .6rem; border: 0; background: transparent; color: #984b09; text-align: left; text-decoration: underline; text-underline-offset: .15em; font: inherit; cursor: pointer; }
 .blog nav button[aria-pressed=true] { font-weight: bold; background: #e7e4dc; border-radius: .3rem; }
@@ -229,7 +230,7 @@ def blog_page(manifest, feed_path=None):
         buttons.append(f'<button value="{value}" aria-pressed="{pressed}">{label}</button>')
         options.append(f'<option value="{value}">{label}</option>')
     feed_link = f'<a href="{html.escape(feed_path)}">RSS feed</a>' if feed_path else ''
-    navigation = (f'<nav aria-labelledby="countries">{feed_link}<h1>{html.escape(manifest["title"])}</h1><h2 id="countries">Countries</h2>'
+    navigation = (f'<nav aria-labelledby="countries"><h1>{html.escape(manifest["title"])}</h1>{feed_link}<h2 id="countries">Countries</h2>'
                   + ''.join(buttons) + '<select aria-labelledby="countries">' + ''.join(options) + '</select></nav>')
     return document(manifest["title"], "\n".join(posts), manifest.get("headerImage"), navigation)
 
