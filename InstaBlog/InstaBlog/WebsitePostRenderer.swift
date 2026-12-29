@@ -8,12 +8,18 @@ nonisolated struct WebsiteEntrySnapshot: Sendable {
     let fingerprint: String
 
     var id: String { item.id.uuidString.lowercased() }
+    var localDay: String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = item.timeZoneIdentifier.flatMap(TimeZone.init(identifier:)) ?? .autoupdatingCurrent
+        return JournalDayProgress.localDay(from: item.date, calendar: calendar)
+    }
 }
 
 nonisolated struct WebsiteEntryUpload: Encodable, Sendable {
     let id: String
     let fingerprint: String
     let date: TimeInterval
+    let localDay: String
     let html: String
     let assets: [String: Data]
     var country: String
@@ -133,7 +139,7 @@ nonisolated enum WebsitePostRenderer {
         </article>
         """
         return WebsiteEntryUpload(id: snapshot.id, fingerprint: snapshot.fingerprint,
-                                  date: snapshot.item.date.timeIntervalSince1970, html: body, assets: assets,
+                                  date: snapshot.item.date.timeIntervalSince1970, localDay: snapshot.localDay, html: body, assets: assets,
                                   country: country(code: snapshot.item.countryCode, location: snapshot.item.location) ?? "")
     }
 

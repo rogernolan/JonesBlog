@@ -3,6 +3,11 @@ import GRDB
 import MapKit
 import SQLiteData
 
+nonisolated struct WebsiteTripLink: Codable, Equatable, Sendable {
+    let id: String
+    let title: String
+}
+
 nonisolated struct WebsiteSettingsDraft: Sendable {
     var title = BootstrapDefaults.blogTitle
     var serverAddress = ""
@@ -65,6 +70,44 @@ nonisolated struct WebsiteSettingsStore: Sendable {
             }
         }
         return countries
+    }
+
+    func tripUpdates(for blogID: Blog.ID, publishedIDs: Set<String>, publishedDays: [String: String],
+                     known: [String: WebsiteTripLink]) async throws -> [String: WebsiteTripLink?] {
+        guard !publishedIDs.isEmpty else { return [:] }
+        return try await database.read { db in
+            let trips = try Trip.where { $0.blogID.eq(blogID) && $0.deletedAt.is(nil) }
+                .order { ($0.startLocalDay, $0.createdAt, $0.id) }.fetchAll(db)
+            var days = publishedDays
+            // Older uploads lack a journal-local day. Recover it for those published IDs only.
+            let missing = publishedIDs.subtracting(days.keys).compactMap(UUID.init(uuidString:))
+            if !missing.isEmpty {
+                let rows = try BlogItem.where { $0.blogID.eq(blogID) && $0.id.in(missing) }
+                    .select { ($0.id, $0.localDay) }.fetchAll(db)
+                for (id, day) in rows { days[id.uuidString.lowercased()] = day }
+            }
+            let items = days.sorted { $0.value < $1.value }.enumerated().compactMap { offset, row -> JournalTripPartitionInput? in
+                guard publishedIDs.contains(row.key), let id = UUID(uuidString: row.key) else { return nil }
+                return JournalTripPartitionInput(id: id, localDay: row.value, sequence: offset)
+            }
+            let partition = JournalTripPartitioner.partition(
+                items: items, trips: trips,
+                referenceDay: JournalDayProgress.localDay(from: .now, calendar: Calendar(identifier: .gregorian))
+            )
+            var updates: [String: WebsiteTripLink?] = [:]
+            for trip in trips {
+                let link = WebsiteTripLink(id: trip.id.uuidString.lowercased(), title: trip.title)
+                for id in partition.itemIDsByTripID[trip.id] ?? [] {
+                    let key = id.uuidString.lowercased()
+                    if known[key] != link { updates[key] = link }
+                }
+            }
+            for id in partition.unassignedItemIDs {
+                let key = id.uuidString.lowercased()
+                if known[key] != nil { updates.updateValue(nil, forKey: key) }
+            }
+            return updates
+        }
     }
 
     static func country(latitude: Double?, longitude: Double?) async -> String? {

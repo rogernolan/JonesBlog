@@ -6,14 +6,29 @@ const countryNav = document.querySelector('.blog nav');
 if (countryNav) {
     const select = countryNav.querySelector('select');
     const buttons = countryNav.querySelectorAll('button');
-    const entries = document.querySelectorAll('.entries > section');
+    const entries = Array.from(document.querySelectorAll('.entries > section'));
+    const tripLink = Array.from(countryNav.querySelectorAll('.trip-links [data-trip]'))
+        .find(link => link.dataset.trip === params.get('trip'));
+    if (tripLink) {
+        countryNav.querySelector('[aria-current]').removeAttribute('aria-current');
+        tripLink.setAttribute('aria-current', 'page');
+        // The published page starts newest first. Move the trip's entries into reading order.
+        const container = document.querySelector('.entries');
+        for (const entry of entries) {
+            if (entry.dataset.trip === tripLink.dataset.trip) container.prepend(entry);
+        }
+    }
     function filter(country) {
-        for (const entry of entries) entry.hidden = country !== '*' && entry.dataset.country !== country;
+        for (const entry of entries) {
+            entry.hidden = (tripLink && entry.dataset.trip !== tripLink.dataset.trip)
+                || (country !== '*' && entry.dataset.country !== country);
+        }
         for (const button of buttons) button.setAttribute('aria-pressed', String(button.value === country));
         select.value = country;
     }
     for (const button of buttons) button.addEventListener('click', () => filter(button.value));
     select.addEventListener('change', () => filter(select.value));
+    filter('*');
 }
 
 function enableMouseDrag(strip, viewer) {

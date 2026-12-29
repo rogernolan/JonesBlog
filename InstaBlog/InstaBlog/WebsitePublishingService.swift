@@ -52,8 +52,10 @@ nonisolated struct WebsitePublishingService: Sendable {
         let supportsHeaderChanges: Bool
         let missingCountries: [String]?
         let entryPublishing: Bool
+        let entryTrips: [String: WebsiteTripLink]?
+        let entryDays: [String: String]
 
-        private enum CodingKeys: String, CodingKey { case revision, title, entries, headerImage, missingCountries, entryPublishing }
+        private enum CodingKeys: String, CodingKey { case revision, title, entries, headerImage, missingCountries, entryPublishing, entryTrips, entryDays }
 
         init(from decoder: any Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -64,17 +66,20 @@ nonisolated struct WebsitePublishingService: Sendable {
             supportsHeaderChanges = values.contains(.headerImage)
             missingCountries = try values.decodeIfPresent([String].self, forKey: .missingCountries)
             entryPublishing = try values.decodeIfPresent(Bool.self, forKey: .entryPublishing) ?? false
+            entryTrips = try values.decodeIfPresent([String: WebsiteTripLink].self, forKey: .entryTrips)
+            entryDays = try values.decodeIfPresent([String: String].self, forKey: .entryDays) ?? [:]
         }
     }
 
     private struct Upload: Encodable, Sendable {
         let expectedRevision: String?
         let title: String
-        let entries: [WebsiteEntryUpload]
+        var entries: [WebsiteEntryUpload]
         let headerImage: WebsiteHeaderChange?
         var countries: [String: String]? = nil
+        var entryTrips: [String: WebsiteTripLink?] = [:]
 
-        enum CodingKeys: String, CodingKey { case expectedRevision, title, entries, headerImage, countries }
+        enum CodingKeys: String, CodingKey { case expectedRevision, title, entries, headerImage, countries, entryTrips }
 
         func encode(to encoder: any Encoder) throws {
             var values = encoder.container(keyedBy: CodingKeys.self)
@@ -84,17 +89,24 @@ nonisolated struct WebsitePublishingService: Sendable {
             try values.encode(entries, forKey: .entries)
             try values.encodeIfPresent(headerImage, forKey: .headerImage)
             try values.encodeIfPresent(countries, forKey: .countries)
+            if !entryTrips.isEmpty { try values.encode(entryTrips, forKey: .entryTrips) }
         }
     }
 
-    func fillMissingCountries(for blogID: UUID, store: WebsiteSettingsStore) async throws {
+    func refreshPublishedMetadata(for blogID: UUID, store: WebsiteSettingsStore) async throws {
         let path = "api/blogs/\(blogID.uuidString.lowercased())"
         let manifest: Manifest = try await request(path: path + "/manifest")
-        guard let missing = manifest.missingCountries, !missing.isEmpty, let title = manifest.title else { return }
-        let publishedIDs = Set(missing)
-        let countries = try await store.countries(for: blogID, publishedIDs: publishedIDs)
-        guard !countries.isEmpty else { return }
-        let upload = Upload(expectedRevision: manifest.revision, title: title, entries: [], headerImage: nil, countries: countries)
+        guard let title = manifest.title else { return }
+        var upload = Upload(expectedRevision: manifest.revision, title: title, entries: [], headerImage: nil)
+        if let known = manifest.entryTrips {
+            upload.entryTrips = try await store.tripUpdates(for: blogID, publishedIDs: Set(manifest.entries.keys),
+                                                           publishedDays: manifest.entryDays, known: known)
+        }
+        if let missing = manifest.missingCountries, !missing.isEmpty {
+            let countries = try await store.countries(for: blogID, publishedIDs: Set(missing))
+            if !countries.isEmpty { upload.countries = countries }
+        }
+        guard upload.countries != nil || !upload.entryTrips.isEmpty else { return }
         let _: WebsitePublishResult = try await request(path: path + "/publish", body: JSONEncoder().encode(upload))
     }
 
@@ -137,7 +149,7 @@ nonisolated struct WebsitePublishingService: Sendable {
     enum EntryAction: String { case publish, edit, withdraw, check }
 
     func changeEntry(_ action: EntryAction, id: UUID, blogID: UUID, settings: WebsiteSettingsDraft,
-                     item: BlogItemDisplay?) async throws -> Bool {
+                     item: BlogItemDisplay?, store: WebsiteSettingsStore? = nil) async throws -> Bool {
         let path = "api/blogs/\(blogID.uuidString.lowercased())"
         let key = id.uuidString.lowercased()
         let manifest: Manifest = try await request(path: path + "/manifest")
@@ -146,22 +158,25 @@ nonisolated struct WebsitePublishingService: Sendable {
         }
         if action == .check { return manifest.entries[key] != nil }
         if action != .publish, manifest.entries[key] == nil { return false }
-        var entries: [WebsiteEntryUpload] = []
+        var upload = Upload(expectedRevision: manifest.revision, title: manifest.title ?? settings.title,
+                            entries: [], headerImage: manifest.revision == nil ? settings.header : nil)
         if action != .withdraw {
             guard let item, item.id == id else { throw WebsitePublishingError.message("The journal entry is unavailable.") }
             let day = DayPostDisplay(date: item.date, localDay: "", route: [], blogItems: [item])
             let snapshot = try await JournalMutationRunner.run { try WebsitePostRenderer.snapshots(days: [day])[0] }
-            if manifest.entries[key] == snapshot.fingerprint { return true }
+            if let store, let known = manifest.entryTrips {
+                upload.entryTrips = try await store.tripUpdates(for: blogID, publishedIDs: [key],
+                                                               publishedDays: [key: snapshot.localDay], known: known)
+            }
+            if manifest.entries[key] == snapshot.fingerprint, upload.entryTrips.isEmpty { return true }
             let map = item.showMap ? try await PostMapSnapshotter().imageData(for: snapshot.pins) : nil
             var entry = try await JournalMutationRunner.run { try WebsitePostRenderer.render(snapshot, mapImage: map) }
             if entry.country.isEmpty {
                 entry.country = await WebsiteSettingsStore.country(latitude: item.latitude, longitude: item.longitude) ?? ""
             }
-            entries = [entry]
+            upload.entries = [entry]
         }
-        let upload = Upload(expectedRevision: manifest.revision, title: manifest.title ?? settings.title,
-                            entries: entries, headerImage: manifest.revision == nil ? settings.header : nil)
-        let body = try await JournalMutationRunner.run { try JSONEncoder().encode(upload) }
+        let body = try await JournalMutationRunner.run { [upload] in try JSONEncoder().encode(upload) }
         let _: WebsitePublishResult = try await request(path: path + "/entries/\(key)/\(action.rawValue)", body: body)
         return action != .withdraw
     }

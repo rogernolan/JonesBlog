@@ -6,6 +6,45 @@ import UIKit
 
 @Suite("Website publishing")
 struct WebsitePublishingTests {
+    @Test func sidebarTripsUsePublishedIDsAndJournalLocalDays() async throws {
+        let database = try AppDatabase.makeInMemory()
+        let workspace = try BlogBootstrapService(database: database).bootstrap()
+        let blogID = workspace.blog.id
+        let journal = JournalService(database: database, blogID: blogID, bloggerID: workspace.blogger.id)
+        let tripID = try journal.createTrip(title: "Coast", description: "", startLocalDay: "2026-04-29", endLocalDay: "2026-06-09")
+        func post(_ timestamp: String, zone: String) throws -> String {
+            let date = try #require(ISO8601DateFormatter().date(from: timestamp))
+            return try journal.createBlogItem(blogText: "Post", date: date, timeZoneIdentifier: zone).uuidString.lowercased()
+        }
+        let first = try post("2026-04-28T23:30:00Z", zone: "Europe/London")
+        let last = try post("2026-06-10T01:00:00Z", zone: "America/New_York")
+        let outside = try post("2026-06-10T01:00:00Z", zone: "UTC")
+        let privateID = try post("2026-05-01T12:00:00Z", zone: "UTC")
+        let link = WebsiteTripLink(id: tripID.uuidString.lowercased(), title: "Coast")
+        let store = WebsiteSettingsStore(database: database)
+        let updates = try await store.tripUpdates(for: blogID, publishedIDs: [first, last, outside],
+                                                 publishedDays: [:], known: [outside: link])
+        #expect(updates[first] == .some(link))
+        #expect(updates[last] == .some(link))
+        #expect(updates[outside] == .some(nil))
+        #expect(!updates.keys.contains(privateID))
+        let savedDay = try await store.tripUpdates(for: blogID, publishedIDs: [first],
+                                                  publishedDays: [first: "2026-04-28"], known: [first: link])
+        #expect(savedDay[first] == .some(nil))
+
+        var display = item(id: try #require(UUID(uuidString: first)))
+        display.date = try #require(ISO8601DateFormatter().date(from: "2026-04-28T23:30:00Z"))
+        let receiver = PublishingTestTransport(supportsHeaderChanges: true)
+        let published = try await service(receiver).changeEntry(
+            .publish, id: display.id, blogID: blogID, settings: WebsiteSettingsDraft(), item: display, store: store
+        )
+        #expect(published)
+        let body = try uploadJSON(await receiver.requests)
+        let links = try #require(body["entryTrips"] as? [String: [String: String]])
+        #expect(links == [first: ["id": link.id, "title": link.title]])
+        #expect((body["entries"] as? [[String: Any]])?.first?["localDay"] as? String == "2026-04-29")
+    }
+
     @Test func countryCorrectionChangesPublication() throws {
         var post = item()
         let unknown = try snapshot(post)
@@ -380,6 +419,7 @@ private actor PublishingTestTransport {
             : ["added": 1, "updated": 0, "unchanged": 0]
         if isManifest, supportsHeaderChanges {
             json["entryPublishing"] = true
+            json["entryTrips"] = [String: Any]()
             json["headerImage"] = headerImage as Any? ?? NSNull()
         }
         return (try JSONSerialization.data(withJSONObject: json),

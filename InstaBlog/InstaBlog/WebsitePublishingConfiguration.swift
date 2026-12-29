@@ -274,7 +274,7 @@ struct WebsitePublishingSettingsView: View {
                     downloadedHeader = try await WebsitePublishingService.publishedHeader(for: blogID, serverURL: url)
                 }
                 if let connection = try saved.connection() {
-                    try await WebsitePublishingService(configuration: connection).fillMissingCountries(for: blogID, store: store)
+                    try await WebsitePublishingService(configuration: connection).refreshPublishedMetadata(for: blogID, store: store)
                 }
             } catch {
                 if !Task.isCancelled { report(error) }
