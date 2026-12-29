@@ -273,6 +273,9 @@ struct WebsitePublishingSettingsView: View {
                     let url = try WebsitePublishingConfiguration.serverURL(for: saved.serverAddress)
                     downloadedHeader = try await WebsitePublishingService.publishedHeader(for: blogID, serverURL: url)
                 }
+                if let connection = try saved.connection() {
+                    try await WebsitePublishingService(configuration: connection).fillMissingCountries(for: blogID, store: store)
+                }
             } catch {
                 if !Task.isCancelled { report(error) }
             }

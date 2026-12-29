@@ -58,8 +58,9 @@ nonisolated struct WebsitePublishingService: Sendable {
         let entries: [String: String]
         let headerImage: String?
         let supportsHeaderChanges: Bool
+        let missingCountries: [String]?
 
-        private enum CodingKeys: String, CodingKey { case revision, title, entries, headerImage }
+        private enum CodingKeys: String, CodingKey { case revision, title, entries, headerImage, missingCountries }
 
         init(from decoder: any Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -68,6 +69,7 @@ nonisolated struct WebsitePublishingService: Sendable {
             entries = try values.decode([String: String].self, forKey: .entries)
             headerImage = try values.decodeIfPresent(String.self, forKey: .headerImage)
             supportsHeaderChanges = values.contains(.headerImage)
+            missingCountries = try values.decodeIfPresent([String].self, forKey: .missingCountries)
         }
     }
 
@@ -76,8 +78,9 @@ nonisolated struct WebsitePublishingService: Sendable {
         let title: String
         let entries: [WebsiteEntryUpload]
         let headerImage: WebsiteHeaderChange?
+        var countries: [String: String]? = nil
 
-        enum CodingKeys: String, CodingKey { case expectedRevision, title, entries, headerImage }
+        enum CodingKeys: String, CodingKey { case expectedRevision, title, entries, headerImage, countries }
 
         func encode(to encoder: any Encoder) throws {
             var values = encoder.container(keyedBy: CodingKeys.self)
@@ -86,11 +89,23 @@ nonisolated struct WebsitePublishingService: Sendable {
             try values.encode(title, forKey: .title)
             try values.encode(entries, forKey: .entries)
             try values.encodeIfPresent(headerImage, forKey: .headerImage)
+            try values.encodeIfPresent(countries, forKey: .countries)
         }
     }
 
     func websiteURL(for blogID: UUID) -> URL {
         configuration.serverURL.appending(path: "blogs/\(blogID.uuidString.lowercased())/")
+    }
+
+    func fillMissingCountries(for blogID: UUID, store: WebsiteSettingsStore) async throws {
+        let path = "api/blogs/\(blogID.uuidString.lowercased())"
+        let manifest: Manifest = try await request(path: path + "/manifest")
+        guard let missing = manifest.missingCountries, !missing.isEmpty, let title = manifest.title else { return }
+        let publishedIDs = Set(missing)
+        let countries = try await store.countries(for: blogID, publishedIDs: publishedIDs)
+        guard !countries.isEmpty else { return }
+        let upload = Upload(expectedRevision: manifest.revision, title: title, entries: [], headerImage: nil, countries: countries)
+        let _: WebsitePublishResult = try await request(path: path + "/publish", body: JSONEncoder().encode(upload))
     }
 
     func updateAppearance(for blogID: UUID, title: String?, fallbackTitle: String, header: WebsiteHeaderChange?) async throws {
@@ -154,9 +169,13 @@ nonisolated struct WebsitePublishingService: Sendable {
         for snapshot in changed {
             try Task.checkCancellation()
             let map = snapshot.item.showMap ? try await mapImage(snapshot.pins) : nil
-            entries.append(try await JournalMutationRunner.run {
+            var entry = try await JournalMutationRunner.run {
                 try WebsitePostRenderer.render(snapshot, mapImage: map)
-            })
+            }
+            if entry.country.isEmpty {
+                entry.country = await WebsiteSettingsStore.country(latitude: snapshot.item.latitude, longitude: snapshot.item.longitude) ?? ""
+            }
+            entries.append(entry)
         }
         let upload = Upload(expectedRevision: manifest.revision, title: selection.title,
                             entries: entries, headerImage: changedHeader)

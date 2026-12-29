@@ -1165,6 +1165,7 @@ nonisolated struct JournalService: @unchecked Sendable {
             timeZoneIdentifier: item.itemTimeZoneIdentifier,
             blogText: item.blogText ?? "",
             location: item.locationName ?? "",
+            countryCode: item.countryCode,
             latitude: item.latitude,
             longitude: item.longitude,
             altitude: item.altitude,

@@ -102,6 +102,18 @@ struct InstaBlogApp: App {
                 resetDatabase: startup.debugResetDatabase
             )
             .id(runtime.initialWorkspace.blog.id)
+            .task(id: runtime.initialWorkspace.blog.id) {
+                let blogID = runtime.initialWorkspace.blog.id
+                let store = WebsiteSettingsStore(database: runtime.database)
+                do {
+                    if let connection = try await store.load(for: blogID).connection() {
+                        try await WebsitePublishingService(configuration: connection).fillMissingCountries(for: blogID, store: store)
+                    }
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    AppTelemetry.log("Published country refresh failed", category: "publishing", level: .error, error: error)
+                }
+            }
         case .bloggerSelectionRequired(let pending):
             BloggerSelectionRecoveryView(
                 requirement: pending.requirement,

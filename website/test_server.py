@@ -59,6 +59,25 @@ class PublisherTests(unittest.TestCase):
         self.post([])
         self.assertIn("Second", self.page())
 
+    def test_backfill_and_correction_preserve_entries_and_clear_unknown_flag(self):
+        self.post([entry(), entry(SECOND, "Second")])
+        before = self.publisher.manifest(BLOG)
+        self.assertCountEqual(before["missingCountries"], [FIRST, SECOND])
+        self.publisher.publish(BLOG, {"expectedRevision": before["revision"], "title": "Our Blog",
+                                      "entries": [], "countries": {FIRST: "United Kingdom"}})
+        after = self.publisher.manifest(BLOG)
+        self.assertEqual(before["entries"], after["entries"])
+        self.assertEqual(after["missingCountries"], [SECOND])
+        self.assertIn("Unknown Country (1)", self.page())
+        self.assertIn('<span class="unknown-country">Unknown Country</span>', self.page())
+        self.post([dict(entry(SECOND, "Second"), country="France")])
+        page = self.page()
+        self.assertLess(page.index('value="France"'), page.index('value="United Kingdom"'))
+        self.assertNotIn("Unknown Country", page)
+        self.assertEqual(page.count(f'id="entry-{SECOND}"'), 1)
+        self.post([entry(text="Edited by older app")])
+        self.assertEqual(self.publisher.current(BLOG)["entries"][FIRST]["country"], "United Kingdom")
+
     def test_second_client_must_refresh_stale_manifest(self):
         stale_revision = self.publisher.manifest(BLOG)["revision"]
         self.post([entry()])

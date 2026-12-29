@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import MapKit
 import SQLiteData
 
 nonisolated struct WebsiteSettingsDraft: Sendable {
@@ -46,6 +47,36 @@ nonisolated struct WebsiteSettingsStore: Sendable {
     func load(for blogID: Blog.ID) async throws -> WebsiteSettingsDraft {
         let shared = try await database.read { db in try Self.sharedSettings(for: blogID, in: db) }
         return try resolve(shared, for: blogID)
+    }
+
+    func countries(for blogID: Blog.ID, publishedIDs: Set<String>) async throws -> [String: String] {
+        let items = try await database.read { db in
+            try BlogItem.where { $0.blogID.eq(blogID) }.fetchAll(db)
+        }
+        var countries = [String: String]()
+        for item in items {
+            let id = item.id.uuidString.lowercased()
+            guard publishedIDs.contains(id) else { continue }
+            try Task.checkCancellation()
+            if let country = WebsitePostRenderer.country(code: item.countryCode, location: item.locationName) {
+                countries[id] = country
+            } else {
+                countries[id] = await Self.country(latitude: item.latitude, longitude: item.longitude)
+            }
+        }
+        return countries
+    }
+
+    static func country(latitude: Double?, longitude: Double?) async -> String? {
+        guard let latitude, let longitude,
+              let request = MKReverseGeocodingRequest(location: CLLocation(latitude: latitude, longitude: longitude)) else { return nil }
+        do {
+            let code = try await request.mapItems.first?.addressRepresentations?.region?.identifier
+            return WebsitePostRenderer.country(code: code, location: nil)
+        } catch {
+            AppTelemetry.log("Website country lookup failed", category: "publishing", level: .error, error: error)
+            return nil
+        }
     }
 
     private static func sharedSettings(for blogID: Blog.ID, in db: Database) throws -> SharedSettings {

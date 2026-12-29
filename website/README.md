@@ -23,6 +23,8 @@ To share the publishing key, add an entry in Apple's Passwords app for the serve
 
 Click a gallery photo to open the enlarged viewer. Swipe, drag horizontally or use the arrow keys to move between photos. The browser supplies the window controls. The viewer fits the published images to the window.
 
+Use **Countries** to filter published entries. **All countries** includes every entry. **Unknown Country** marks entries whose country could not be identified. When the updated app opens a configured journal or its website settings, it matches previously published entries to the journal by ID and sends available country information. This also works for entries outside the current posting date range. No repost is required.
+
 The website shows entries newest first. Copy and Email retain their existing oldest-first format. Posting is manual: editing or deleting an entry in the app never changes the website until Post is used. Deleted entries are not automatically unpublished. Selecting fewer dates does not remove older published entries.
 
 If photos have not downloaded, wait for them to appear in the journal and generate the post again. Failed uploads leave the last complete page available. If another phone publishes at the same time, tap Post again to compare against its changes. If the connection fails after the server saved a post, retrying detects those entries as unchanged.
