@@ -68,6 +68,9 @@ footer img { width: 110px; height: 20px; border-radius: 0; margin-bottom: 8px; }
 @media (max-width: 480px) { main { --entry-padding: 16px; padding: 0 12px 40px; } }
 .blog { display: grid; max-width: 1500px; grid-template-columns: minmax(0, 1fr) minmax(0, 4fr); column-gap: 28px; }
 .blog nav { grid-area: 1 / 1 / 3 / 2; padding-top: 18px; }
+@media (min-width: 701px) {
+    .blog nav { position: sticky; top: 0; align-self: start; max-height: 100dvh; overflow-y: auto; }
+}
 .blog nav h1 { text-align: left; }
 .blog nav h2 { font-size: 1.18rem; color: #494949; margin: 1.4rem 0 .5rem; }
 .blog nav button { display: block; max-width: 100%; padding: .45rem .6rem; border: 0; background: transparent; color: #984b09; text-align: left; text-decoration: underline; text-underline-offset: .15em; font: inherit; cursor: pointer; }
