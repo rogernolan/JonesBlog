@@ -227,11 +227,11 @@ class HTTPTests(unittest.TestCase):
     def test_oversized_publication_is_rejected_before_reading_the_body(self):
         connection = HTTPConnection(*self.server.server_address, timeout=5)
         self.addCleanup(connection.close)
-        connection.request("POST", f"/api/blogs/{BLOG}/publish", headers={
-            "Authorization": "Bearer test-publishing-key",
-            "Content-Length": str(MAX_UPLOAD + 1),
-        })
         with self.assertLogs(level="WARNING"):
+            connection.request("POST", f"/api/blogs/{BLOG}/publish", headers={
+                "Authorization": "Bearer test-publishing-key",
+                "Content-Length": str(MAX_UPLOAD + 1),
+            })
             with connection.getresponse() as response:
                 self.assertEqual(response.status, 413)
                 self.assertIn("maximum upload", json.load(response)["error"])
