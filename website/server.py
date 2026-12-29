@@ -66,13 +66,33 @@ footer img { width: 110px; height: 20px; border-radius: 0; margin-bottom: 8px; }
 .viewer.dragging { scroll-snap-type: none; user-select: none; cursor: grabbing; }
 .viewer figcaption { flex: none; max-width: 100%; }
 @media (max-width: 480px) { main { --entry-padding: 16px; padding: 0 12px 40px; } }
+.blog { display: grid; max-width: 1500px; grid-template-columns: minmax(0, 1fr) minmax(0, 4fr); column-gap: 28px; }
+.blog nav { grid-area: 1 / 1 / 3 / 2; padding-top: 18px; }
+.blog nav h1 { text-align: left; }
+.blog nav h2 { font-size: 1.18rem; color: #494949; margin: 1.4rem 0 .5rem; }
+.blog nav button { display: block; max-width: 100%; padding: .45rem .6rem; border: 0; background: transparent; color: #984b09; text-align: left; text-decoration: underline; text-underline-offset: .15em; font: inherit; cursor: pointer; }
+.blog nav button[aria-pressed=true] { font-weight: bold; background: #e7e4dc; border-radius: .3rem; }
+.blog nav select { display: none; max-width: 100%; font: inherit; }
+.blog > header, .blog .entries { grid-column: 2; min-width: 0; }
+.blog > header h1 { display: none; }
+.blog > .gradient-header::before { content: ''; display: block; height: clamp(140px, 24vw, 260px); border-radius: 12px; background: linear-gradient(125deg, #17475a, #24345a 56%, #5f315d); }
+.entries section { padding: 24px 0; border-bottom: 1px solid #c8c5be; }
+.entries section article { margin: 0; }
+.unknown-country { display: inline-block; margin: .5rem var(--entry-padding) 0; color: #70431c; font-size: .9rem; }
+@media (max-width: 700px) {
+    .blog { display: flex; flex-direction: column; }
+    .blog nav { order: -1; padding-bottom: 12px; }
+    .blog nav h2 { display: inline; margin-right: .5em; }
+    .blog nav select { display: inline-block; }
+    .blog nav button { display: none; }
+}
 """
 
 GALLERY_SCRIPT = Path(__file__).with_name("gallery.js").read_text(encoding="utf-8")
 GALLERY_SCRIPT_HASH = base64.b64encode(hashlib.sha256(GALLERY_SCRIPT.encode()).digest()).decode()
 
 
-def document(title, body, header_image=None):
+def document(title, body, header_image=None, navigation=""):
     # Older posts contain an escaped location label but no map link or coordinates.
     def link_location(match):
         label = match[1]
@@ -89,10 +109,10 @@ def document(title, body, header_image=None):
     return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             f'<title>{html.escape(title)}</title><style>{CSS}</style></head>'
-            f'<body><main>{header}' + body +
+            f'<body><main class="{"blog" if navigation else "index"}">{header}{navigation}<div class="entries">' + body +
             '<footer><img src="apple-weather.png" alt="Apple Weather">'
             '<a href="https://developer.apple.com/weatherkit/data-source-attribution/">Weather data sources</a>'
-            f'</footer></main><script>{GALLERY_SCRIPT}</script></body></html>')
+            f'</footer></div></main><script>{GALLERY_SCRIPT}</script></body></html>')
 
 
 class ExcerptParser(HTMLParser):
@@ -174,10 +194,31 @@ class PublishError(Exception):
 
 
 def blog_page(manifest):
-    return document(manifest["title"],
-                    "\n".join(entry_fragment(entry_id, entry["html"])
-                              for entry_id, entry in ordered_entries(manifest["entries"])),
-                    manifest.get("headerImage"))
+    countries = set()
+    unknown = 0
+    posts = []
+    for entry_id, entry in ordered_entries(manifest["entries"]):
+        country = entry.get("country") or ""
+        if country:
+            countries.add(country)
+        else:
+            unknown += 1
+        flag = '' if country else '<span class="unknown-country">Unknown Country</span>'
+        fragment = entry_fragment(entry_id, entry["html"])
+        posts.append(f'<section data-country="{html.escape(country)}">{fragment}{flag}</section>')
+
+    choices = [("*", "All countries")] + [(c, c) for c in sorted(countries, key=str.casefold)]
+    if unknown:
+        choices.append(("", f"Unknown Country ({unknown})"))
+    buttons, options = [], []
+    for value, label in choices:
+        value, label = html.escape(value), html.escape(label)
+        pressed = "true" if value == "*" else "false"
+        buttons.append(f'<button value="{value}" aria-pressed="{pressed}">{label}</button>')
+        options.append(f'<option value="{value}">{label}</option>')
+    navigation = (f'<nav aria-labelledby="countries"><h1>{html.escape(manifest["title"])}</h1><h2 id="countries">Countries</h2>'
+                  + ''.join(buttons) + '<select aria-labelledby="countries">' + ''.join(options) + '</select></nav>')
+    return document(manifest["title"], "\n".join(posts), manifest.get("headerImage"), navigation)
 
 
 class Publisher:
@@ -195,6 +236,7 @@ class Publisher:
         current = self.current(blog_id)
         return {"revision": current["revision"], "title": current["title"],
                 "headerImage": current.get("headerImage"),
+                "missingCountries": [key for key, entry in current["entries"].items() if not entry.get("country")],
                 "entries": {key: value["fingerprint"] for key, value in current["entries"].items()}}
 
     def publish(self, blog_id, request):
@@ -209,6 +251,16 @@ class Publisher:
         if not isinstance(incoming, list):
             raise PublishError(400, "Entries must be a list.")
         entries = dict(current["entries"])
+        countries = request.get("countries", {})
+        if not isinstance(countries, dict):
+            raise PublishError(400, "Invalid country updates.")
+        filled = 0
+        for key, country in countries.items():
+            if key not in entries or not isinstance(country, str) or not 1 <= len(country) <= 100:
+                raise PublishError(400, "Invalid country update.")
+            if not entries[key].get("country"):
+                entries[key] = dict(entries[key], country=country)
+                filled += 1
         assets, seen = {}, set()
         header_image = current.get("headerImage")
         if "headerImage" in request:
@@ -258,14 +310,18 @@ class Publisher:
                 if not re.fullmatch(ASSET, name) or (name not in assets and not (self.directory / blog_id / "assets" / name).is_file()):
                     raise PublishError(400, "An entry image is missing.")
             previous = entries.get(entry_id)
-            if previous and previous["fingerprint"] == fingerprint:
+            country = entry.get("country", (previous or {}).get("country", ""))
+            if not isinstance(country, str) or len(country) > 100:
+                raise PublishError(400, "Invalid country.")
+            if previous and previous["fingerprint"] == fingerprint and country == previous.get("country", ""):
                 unchanged += 1
                 continue
             added += previous is None
             updated += previous is not None
             entries[entry_id] = {key: entry[key] for key in ("fingerprint", "date", "html")}
+            entries[entry_id]["country"] = country
 
-        if (not added and not updated and title == current["title"]
+        if (not filled and not added and not updated and title == current["title"]
                 and header_image == current.get("headerImage")):
             return {"added": 0, "updated": 0, "unchanged": unchanged}
 

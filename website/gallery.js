@@ -2,6 +2,20 @@
 const galleries = Array.from(document.querySelectorAll('article .photos'));
 const params = new URLSearchParams(location.search);
 
+const countryNav = document.querySelector('.blog nav');
+if (countryNav) {
+    const select = countryNav.querySelector('select');
+    const buttons = countryNav.querySelectorAll('button');
+    const entries = document.querySelectorAll('.entries > section');
+    function filter(country) {
+        for (const entry of entries) entry.hidden = country !== '*' && entry.dataset.country !== country;
+        for (const button of buttons) button.setAttribute('aria-pressed', String(button.value === country));
+        select.value = country;
+    }
+    for (const button of buttons) button.addEventListener('click', () => filter(button.value));
+    select.addEventListener('change', () => filter(select.value));
+}
+
 function enableMouseDrag(strip, viewer) {
     let drag;
     let suppressClick = false;
