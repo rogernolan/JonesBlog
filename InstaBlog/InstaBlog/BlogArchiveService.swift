@@ -57,6 +57,7 @@ nonisolated struct BlogArchiveManifest: Codable, Equatable, Sendable {
     let subscribers: [Subscriber]
     let publishEvents: [PublishEvent]
     let mediaFiles: [MediaFile]
+    var websiteHeader: BlogWebsiteHeader?
 }
 
 nonisolated enum BlogArchiveError: LocalizedError, Equatable {
@@ -171,7 +172,8 @@ nonisolated struct BlogArchiveService: @unchecked Sendable {
                 mailingLists: manifest.mailingLists,
                 subscribers: manifest.subscribers,
                 publishEvents: manifest.publishEvents,
-                mediaFiles: mediaFiles
+                mediaFiles: mediaFiles,
+                websiteHeader: manifest.websiteHeader
             )
             let manifestData = try Self.encoder.encode(manifest)
             try manifestData.write(
@@ -285,7 +287,8 @@ nonisolated struct BlogArchiveService: @unchecked Sendable {
             mailingLists: manifest.mailingLists,
             subscribers: manifest.subscribers,
             publishEvents: manifest.publishEvents,
-            mediaFiles: manifest.mediaFiles
+            mediaFiles: manifest.mediaFiles,
+            websiteHeader: manifest.websiteHeader
         )
     }
 
@@ -326,7 +329,8 @@ nonisolated struct BlogArchiveService: @unchecked Sendable {
                 mailingLists: try MailingList.where { $0.blogID.eq(blogID) }.fetchAll(db),
                 subscribers: try Subscriber.where { $0.blogID.eq(blogID) }.fetchAll(db),
                 publishEvents: try PublishEvent.where { $0.blogID.eq(blogID) }.fetchAll(db),
-                mediaFiles: []
+                mediaFiles: [],
+                websiteHeader: try BlogWebsiteHeader.find(blogID).fetchOne(db)
             )
         }
     }
@@ -374,6 +378,7 @@ nonisolated struct BlogArchiveService: @unchecked Sendable {
               Set(manifest.subscribers.map(\.id)).count == manifest.subscribers.count,
               Set(manifest.publishEvents.map(\.id)).count == manifest.publishEvents.count,
               bloggerIDs.contains(manifest.selectedBloggerID),
+              manifest.websiteHeader.map({ $0.blogID == blogID }) ?? true,
               manifest.bloggers.allSatisfy({ $0.blogID == blogID }),
               manifest.blogItems.allSatisfy({
                   $0.blogID == blogID
@@ -465,9 +470,14 @@ nonisolated struct BlogArchiveService: @unchecked Sendable {
                 id: importedBlogID,
                 title: manifest.blog.title,
                 createdAt: manifest.blog.createdAt,
-                updatedAt: manifest.blog.updatedAt
+                updatedAt: manifest.blog.updatedAt,
+                websiteServerAddress: manifest.blog.websiteServerAddress
             )
         }.execute(db)
+        if var websiteHeader = manifest.websiteHeader {
+            websiteHeader.blogID = importedBlogID
+            try BlogWebsiteHeader.insert { websiteHeader }.execute(db)
+        }
         for blogger in manifest.bloggers {
             let importedBloggerID = try mapped(blogger.id, in: bloggerIDs)
             try Blogger.insert {

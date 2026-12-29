@@ -4,9 +4,31 @@ nonisolated struct WebsitePublishResult: Decodable, Sendable {
     let added: Int
     let updated: Int
     let unchanged: Int
+    var headerUpdated = false
+
+    private enum CodingKeys: String, CodingKey { case added, updated, unchanged }
 
     var message: String {
-        "\(added) added, \(updated) updated, \(unchanged) unchanged."
+        let entries = "\(added) added, \(updated) updated, \(unchanged) unchanged."
+        return headerUpdated ? "Blog header updated. \(entries)" : entries
+    }
+}
+
+nonisolated enum WebsiteHeaderChange: Encodable, Sendable {
+    case gradient
+    case photo(Data)
+
+    var filename: String? {
+        guard case .photo(let data) = self else { return nil }
+        return WebsitePostRenderer.hash(data) + ".jpg"
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var value = encoder.singleValueContainer()
+        switch self {
+        case .gradient: try value.encodeNil()
+        case .photo(let data): try value.encode(data)
+        }
     }
 }
 
@@ -34,14 +56,28 @@ nonisolated struct WebsitePublishingService: Sendable {
         let revision: String?
         let title: String?
         let entries: [String: String]
+        let headerImage: String?
+        let supportsHeaderChanges: Bool
+
+        private enum CodingKeys: String, CodingKey { case revision, title, entries, headerImage }
+
+        init(from decoder: any Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            revision = try values.decodeIfPresent(String.self, forKey: .revision)
+            title = try values.decodeIfPresent(String.self, forKey: .title)
+            entries = try values.decode([String: String].self, forKey: .entries)
+            headerImage = try values.decodeIfPresent(String.self, forKey: .headerImage)
+            supportsHeaderChanges = values.contains(.headerImage)
+        }
     }
 
     private struct Upload: Encodable, Sendable {
         let expectedRevision: String?
         let title: String
         let entries: [WebsiteEntryUpload]
+        let headerImage: WebsiteHeaderChange?
 
-        enum CodingKeys: String, CodingKey { case expectedRevision, title, entries }
+        enum CodingKeys: String, CodingKey { case expectedRevision, title, entries, headerImage }
 
         func encode(to encoder: any Encoder) throws {
             var values = encoder.container(keyedBy: CodingKeys.self)
@@ -49,6 +85,7 @@ nonisolated struct WebsitePublishingService: Sendable {
             try values.encode(expectedRevision, forKey: .expectedRevision)
             try values.encode(title, forKey: .title)
             try values.encode(entries, forKey: .entries)
+            try values.encodeIfPresent(headerImage, forKey: .headerImage)
         }
     }
 
@@ -58,6 +95,7 @@ nonisolated struct WebsitePublishingService: Sendable {
 
     func publish(
         _ selection: WebsitePublicationSelection,
+        header: WebsiteHeaderChange? = nil,
         mapImage: @Sendable ([PostMapPin]) async throws -> Data = { pins in
             try await PostMapSnapshotter().imageData(for: pins)
         }
@@ -67,9 +105,13 @@ nonisolated struct WebsitePublishingService: Sendable {
         }
         let path = "api/blogs/\(selection.blogID.uuidString.lowercased())"
         let manifest: Manifest = try await request(path: path + "/manifest")
+        if header != nil, !manifest.supportsHeaderChanges {
+            throw WebsitePublishingError.message("Update the web server to change the header image.")
+        }
+        let changedHeader: WebsiteHeaderChange? = header.flatMap { $0.filename == manifest.headerImage ? nil : $0 }
         let changed = snapshots.filter { manifest.entries[$0.id] != $0.fingerprint }
         let skipped = snapshots.count - changed.count
-        if changed.isEmpty, manifest.title == selection.title {
+        if changed.isEmpty, changedHeader == nil, manifest.title == selection.title {
             return WebsitePublishResult(added: 0, updated: 0, unchanged: skipped)
         }
         var entries: [WebsiteEntryUpload] = []
@@ -80,13 +122,15 @@ nonisolated struct WebsitePublishingService: Sendable {
                 try WebsitePostRenderer.render(snapshot, mapImage: map)
             })
         }
-        let upload = Upload(expectedRevision: manifest.revision, title: selection.title, entries: entries)
+        let upload = Upload(expectedRevision: manifest.revision, title: selection.title,
+                            entries: entries, headerImage: changedHeader)
         let body = try await JournalMutationRunner.run { try JSONEncoder().encode(upload) }
         guard body.count <= 64 * 1_024 * 1_024 else {
             throw WebsitePublishingError.message("This post is too large. Select a smaller date range and try again.")
         }
         let result: WebsitePublishResult = try await request(path: path + "/publish", body: body)
-        return WebsitePublishResult(added: result.added, updated: result.updated, unchanged: result.unchanged + skipped)
+        return WebsitePublishResult(added: result.added, updated: result.updated,
+                                    unchanged: result.unchanged + skipped, headerUpdated: changedHeader != nil)
     }
 
     private func request<Response: Decodable>(path: String, body: Data? = nil) async throws -> Response {
@@ -102,7 +146,7 @@ nonisolated struct WebsitePublishingService: Sendable {
         guard response.statusCode == 200 else {
             switch response.statusCode {
             case 401:
-                throw WebsitePublishingError.message("The publishing key was not accepted. Check the key in Settings → Configure website.")
+                throw WebsitePublishingError.message("Check the publishing key in Settings → Configure web server.")
             case 409:
                 throw WebsitePublishingError.message("Another device changed the website. Tap Post again to refresh and retry.")
             case 413:

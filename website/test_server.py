@@ -1,5 +1,7 @@
 import base64
 import hashlib
+import html
+from http.client import HTTPConnection
 import json
 from pathlib import Path
 import socket
@@ -10,8 +12,9 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from concurrent.futures import ThreadPoolExecutor
+from xml.etree import ElementTree
 
-from server import Publisher, PublishingServer, PublishError, document
+from server import MAX_UPLOAD, Publisher, PublishingServer, PublishError, document
 
 
 BLOG = "00000000-0000-0000-0000-000000000001"
@@ -117,6 +120,13 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(restarted.manifest(BLOG), self.publisher.manifest(BLOG))
         self.assertIn("A &lt;script&gt; &amp; B", self.page())
 
+    def test_title_only_revision_updates_gradient_without_losing_entries(self):
+        self.post([entry()], title="My Blog")
+        self.post([], title="Scotland & the Isles")
+        self.assertIn('<header class="gradient-header"><h1>Scotland &amp; the Isles</h1></header>', self.page())
+        self.assertIn("<article>First</article>", self.page())
+        self.assertEqual(self.publisher.manifest(BLOG)["title"], "Scotland & the Isles")
+
 
 class HTTPTests(unittest.TestCase):
     def setUp(self):
@@ -132,6 +142,100 @@ class HTTPTests(unittest.TestCase):
         self.thread.join()
         self.temporary.cleanup()
 
+    def feed(self):
+        with urlopen(self.url + f"/blogs/{BLOG}/rss.xml", timeout=5) as response:
+            return ElementTree.fromstring(response.read()).find("channel")
+
+    def publish(self, entries, title="Our Blog"):
+        api = self.url + f"/api/blogs/{BLOG}"
+        headers = {"Authorization": "Bearer test-publishing-key", "Content-Type": "application/json"}
+        with urlopen(Request(api + "/manifest", headers=headers), timeout=5) as response:
+            revision = json.load(response)["revision"]
+        payload = {"expectedRevision": revision, "title": title, "entries": entries}
+        request = Request(api + "/publish", json.dumps(payload).encode(), headers)
+        with urlopen(request, timeout=5) as response:
+            return json.load(response)
+
+    def test_feed_starts_public_and_is_linked_from_the_blog(self):
+        self.server.origin = "https://jonesblog.hatbat.net"
+        path = f"/blogs/{BLOG}/"
+        with self.assertRaises(HTTPError) as error:
+            urlopen(self.url + path + "rss.xml", timeout=5)
+        self.assertEqual(error.exception.code, 404)
+
+        self.publish([entry()])
+        request = Request(self.url + path + "rss.xml", headers={"Host": "wrong.example"})
+        with urlopen(request, timeout=5) as response:
+            self.assertEqual(response.headers.get_content_type(), "application/rss+xml")
+            feed = ElementTree.fromstring(response.read())
+        self.assertEqual(feed.attrib["version"], "2.0")
+        blog = self.server.origin + path
+        self.assertEqual(feed.findtext("channel/link"), blog)
+        item = feed.find("channel/item")
+        self.assertEqual(item.findtext("link"), f"{blog}#entry-{FIRST}")
+        self.assertEqual(item.findtext("guid"), f"urn:uuid:{FIRST}")
+        self.assertEqual(item.find("guid").attrib["isPermaLink"], "false")
+        self.assertEqual(item.findtext("pubDate"), "Thu, 01 Jan 1970 00:00:01 GMT")
+        with urlopen(self.url + path, timeout=5) as response:
+            page = response.read().decode()
+        self.assertIn(f'rel="alternate" type="application/rss+xml" title="RSS" href="{path}rss.xml"', page)
+        self.assertIn(f'<a href="{path}rss.xml">RSS feed</a>', page)
+        self.assertIn(f'id="entry-{FIRST}"', page)
+
+    def test_feed_escapes_text_and_uses_the_journal_excerpt(self):
+        title = "Coast < café & friends"
+        post = entry()
+        post["html"] = (f'<article id="entry-{FIRST}"><p class="metadata">Other metadata</p>'
+                        '<p class="text">Café &amp; &lt;b&gt;<br>'
+                        '<a href="https://example.org/">Harbour</a>\x0b ' + "x" * 300 + '</p></article>')
+        self.publish([post], title)
+        channel = self.feed()
+        self.assertEqual(channel.findtext("title"), title)
+        description = channel.findtext("item/description")
+        self.assertTrue(description.startswith("Café &amp; &lt;b&gt; Harbour "))
+        self.assertTrue(description.endswith("…"))
+        self.assertEqual(len(html.unescape(description)), 240)
+        self.assertEqual(channel.findtext("link"), self.url + f"/blogs/{BLOG}/")
+
+    def test_feed_preserves_history_order_and_identity_through_edits_and_retries(self):
+        third = "00000000-0000-0000-0000-000000000004"
+        first, second, newest = entry(), entry(SECOND, "Second", 2), entry(third, "Newest", 3)
+        self.publish([second, first])
+        earlier_item = self.feed().find("item")
+        self.publish([second, newest])
+        revised = entry(SECOND, "Edited second", 2)
+        self.publish([revised])
+        feed = self.feed()
+        self.assertEqual([item.findtext("description") for item in feed.findall("item")],
+                         ["Newest", "Edited second", "First"])
+        edited_item = feed.findall("item")[1]
+        self.assertEqual(edited_item.findtext("guid"), earlier_item.findtext("guid"))
+        self.assertEqual(edited_item.findtext("link"), earlier_item.findtext("link"))
+        self.assertEqual(self.publish([revised]), {"added": 0, "updated": 0, "unchanged": 1})
+        self.assertEqual(ElementTree.tostring(self.feed()), ElementTree.tostring(feed))
+
+    def test_failed_publication_leaves_the_previous_feed(self):
+        self.publish([entry()])
+        before = ElementTree.tostring(self.feed())
+        with patch("server.os.replace", side_effect=OSError("Disk full")):
+            with self.assertLogs(level="ERROR"):
+                with self.assertRaises(HTTPError) as error:
+                    self.publish([entry(text="Edited")])
+        self.assertEqual(error.exception.code, 500)
+        self.assertEqual(ElementTree.tostring(self.feed()), before)
+
+    def test_oversized_publication_is_rejected_before_reading_the_body(self):
+        connection = HTTPConnection(*self.server.server_address, timeout=5)
+        self.addCleanup(connection.close)
+        with self.assertLogs(level="WARNING"):
+            connection.request("POST", f"/api/blogs/{BLOG}/publish", headers={
+                "Authorization": "Bearer test-publishing-key",
+                "Content-Length": str(MAX_UPLOAD + 1),
+            })
+            with connection.getresponse() as response:
+                self.assertEqual(response.status, 413)
+                self.assertIn("maximum upload", json.load(response)["error"])
+
     def test_idle_connection_does_not_block_publishing_manifest(self):
         with socket.create_connection(self.server.server_address, timeout=2):
             request = Request(self.url + f"/api/blogs/{BLOG}/manifest",
@@ -139,22 +243,74 @@ class HTTPTests(unittest.TestCase):
             with urlopen(request, timeout=2) as response:
                 self.assertEqual(json.load(response)["entries"], {})
 
-    def test_home_opens_existing_blog_with_new_header_without_republishing(self):
+    def test_home_opens_existing_blog_with_default_header_without_republishing(self):
         with urlopen(self.url) as response:
             self.assertIn(b"No entries have been published yet", response.read())
         self.server.publisher.publish(BLOG, {"expectedRevision": None, "title": "My Blog", "entries": [entry()]})
-        snapshot = Path(self.temporary.name) / BLOG / "current" / "index.html"
+        current = Path(self.temporary.name) / BLOG / "current"
+        manifest = current / "manifest.json"
+        legacy = json.loads(manifest.read_text())
+        del legacy["headerImage"]
+        manifest.write_text(json.dumps(legacy))
+        snapshot = current / "index.html"
         snapshot.write_text("<h1>Old snapshot</h1>")
         with urlopen(self.url) as response:
             self.assertEqual(response.url, self.url + f"/blogs/{BLOG}/")
             page = response.read()
-            self.assertIn(b"<title>Jones Blog</title>", page)
-            self.assertIn(b'<h1>Jones Blog</h1><img src="jones-parked.jpg"', page)
+            self.assertIn(b"<title>My Blog</title>", page)
+            self.assertIn(b'<header class="gradient-header"><h1>My Blog</h1></header>', page)
+            self.assertIn(b"background: linear-gradient(", page)
             self.assertIn(b"<article>First</article>", page)
-        with urlopen(self.url + f"/blogs/{BLOG}/jones-parked.jpg") as response:
-            self.assertEqual(response.headers.get_content_type(), "image/jpeg")
-            self.assertTrue(response.read().startswith(b"\xff\xd8"))
+        with self.assertRaises(HTTPError) as removed:
+            urlopen(self.url + f"/blogs/{BLOG}/jones-parked.jpg")
+        self.assertEqual(removed.exception.code, 404)
         self.assertEqual(snapshot.read_text(), "<h1>Old snapshot</h1>")
+
+    def test_custom_header_can_be_set_retried_and_reset_independently_of_entries(self):
+        headers = {"Authorization": "Bearer test-publishing-key", "Content-Type": "application/json"}
+        endpoint = self.url + f"/api/blogs/{BLOG}"
+        blog_url = self.url + f"/blogs/{BLOG}/"
+        photo = b"\xff\xd8\xffheader-image"
+        filename = hashlib.sha256(photo).hexdigest() + ".jpg"
+
+        def manifest():
+            with urlopen(Request(endpoint + "/manifest", headers=headers)) as response:
+                return json.load(response)
+
+        def publish(current, **changes):
+            payload = {"expectedRevision": current["revision"], "title": "Our Blog", "entries": [], **changes}
+            with urlopen(Request(endpoint + "/publish", json.dumps(payload).encode(), headers)) as response:
+                return json.load(response)
+
+        publish(manifest(), entries=[entry()])
+        original = manifest()
+        encoded = base64.b64encode(photo).decode()
+        self.assertEqual(publish(original, headerImage=encoded), {"added": 0, "updated": 0, "unchanged": 0})
+        custom = manifest()
+        self.assertNotEqual(custom["revision"], original["revision"])
+        self.assertEqual(custom["headerImage"], filename)
+        with urlopen(blog_url) as response:
+            self.assertIn(f'<header><h1>Our Blog</h1><img src="assets/{filename}" alt=""></header>'.encode(),
+                          response.read())
+        with urlopen(blog_url + "assets/" + filename) as response:
+            self.assertEqual(response.headers.get_content_type(), "image/jpeg")
+            self.assertEqual(response.read(), photo)
+        publish(custom, headerImage=encoded)
+        self.assertEqual(manifest(), custom)
+        publish(custom, entries=[entry(SECOND, "Second")])  # An older app leaves the header alone.
+        current = manifest()
+        self.assertEqual(current["headerImage"], filename)
+        with self.assertRaises(HTTPError) as invalid:
+            publish(current, headerImage="invalid-image")
+        self.assertEqual(invalid.exception.code, 400)
+        self.assertEqual(manifest(), current)
+        publish(current, headerImage=None)
+        self.assertIsNone(manifest()["headerImage"])
+        with urlopen(blog_url) as response:
+            page = response.read()
+            self.assertIn(b'<header class="gradient-header"><h1>Our Blog</h1></header>', page)
+            self.assertIn(b"<article>First</article>", page)
+            self.assertIn(b"<article>Second</article>", page)
 
     def test_human_overlapping_selections_edits_retries_and_two_publishers(self):
         headers = {"Authorization": "Bearer test-publishing-key", "Content-Type": "application/json"}

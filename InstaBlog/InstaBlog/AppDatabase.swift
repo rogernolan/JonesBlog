@@ -196,6 +196,15 @@ nonisolated enum AppDatabase {
         migrator.registerMigration("011 Add blog item map visibility") { db in
             try db.execute(sql: "ALTER TABLE blogItems ADD COLUMN showMap INTEGER NOT NULL DEFAULT 0")
         }
+        migrator.registerMigration("012 Add shared website settings") { db in
+            try db.execute(sql: "ALTER TABLE blogs ADD COLUMN websiteServerAddress TEXT")
+            try db.execute(sql: """
+                CREATE TABLE blogWebsiteHeaders (
+                    blogID TEXT PRIMARY KEY NOT NULL REFERENCES blogs(id) ON DELETE CASCADE,
+                    image BLOB
+                ) STRICT
+                """)
+        }
         return migrator
     }()
 
@@ -264,9 +273,9 @@ nonisolated enum AppDatabase {
     /// in place; only the local workspace pointer is repaired.
     static func repairEmptyActiveWorkspace(in db: Database) throws {
         let workspace = try AppWorkspace.find(db, key: AppWorkspace.singletonID)
+        // Migration 008 can only read Blog columns that existed at that point.
         guard let activeBlogID = workspace.activeBlogID,
-              let activeBlog = try Blog.find(activeBlogID).fetchOne(db),
-              activeBlog.title == BootstrapDefaults.blogTitle,
+              try Blog.find(activeBlogID).select(\.title).fetchOne(db) == BootstrapDefaults.blogTitle,
               try isUntouchedBootstrapWorkspace(activeBlogID, in: db),
               let populatedBlogID = try UUID.fetchOne(
                 db,
@@ -540,6 +549,7 @@ nonisolated struct AppPersistence: Sendable {
         self.syncEngine = try SyncEngine(
             for: database,
             tables: Blog.self,
+            BlogWebsiteHeader.self,
             Blogger.self,
             BlogItem.self,
             PhotoItem.self,

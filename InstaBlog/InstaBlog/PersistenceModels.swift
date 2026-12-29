@@ -13,6 +13,14 @@ nonisolated struct Blog: Codable, Hashable, Identifiable, Sendable {
     var title: String = BootstrapDefaults.blogTitle
     var createdAt: Date
     var updatedAt: Date
+    var websiteServerAddress: String?
+}
+
+@Table("blogWebsiteHeaders")
+nonisolated struct BlogWebsiteHeader: Codable, Equatable, Sendable {
+    @Column(primaryKey: true)
+    var blogID: Blog.ID
+    var image: Data?
 }
 
 @Table
