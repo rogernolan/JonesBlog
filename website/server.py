@@ -205,7 +205,7 @@ class PublishError(Exception):
         super().__init__(message)
 
 
-def blog_page(manifest):
+def blog_page(manifest, feed_path=None):
     countries = set()
     unknown = 0
     posts = []
@@ -228,7 +228,8 @@ def blog_page(manifest):
         pressed = "true" if value == "*" else "false"
         buttons.append(f'<button value="{value}" aria-pressed="{pressed}">{label}</button>')
         options.append(f'<option value="{value}">{label}</option>')
-    navigation = (f'<nav aria-labelledby="countries"><h1>{html.escape(manifest["title"])}</h1><h2 id="countries">Countries</h2>'
+    feed_link = f'<a href="{html.escape(feed_path)}">RSS feed</a>' if feed_path else ''
+    navigation = (f'<nav aria-labelledby="countries">{feed_link}<h1>{html.escape(manifest["title"])}</h1><h2 id="countries">Countries</h2>'
                   + ''.join(buttons) + '<select aria-labelledby="countries">' + ''.join(options) + '</select></nav>')
     return document(manifest["title"], "\n".join(posts), manifest.get("headerImage"), navigation)
 
@@ -483,14 +484,12 @@ class Handler(BaseHTTPRequestHandler):
                 manifest = self.server.publisher.current(match[1])
                 if manifest["revision"] is None:
                     raise FileNotFoundError
-                data = blog_page(manifest).encode()
+                blog_path = f"/blogs/{match[1]}/rss.xml"
+                data = blog_page(manifest, blog_path).encode()
                 if MAP_LINK.search(data) and self.server.mapkit_token():
                     data = MAP_LINK.sub(rb'\g<1>/map?', data)
-                blog_path = f"/blogs/{match[1]}/rss.xml"
                 discovery = f'<link rel="alternate" type="application/rss+xml" title="RSS" href="{blog_path}">'
                 data = data.replace(b"</head>", discovery.encode() + b"</head>", 1)
-                feed_link = f'<footer><a href="{blog_path}">RSS feed</a></footer>'
-                data = data.replace(b"</div></main><script>", feed_link.encode() + b"</div></main><script>", 1)
                 self.reply(200, data, "text/html; charset=utf-8")
             elif match := re.fullmatch(rf"/blogs/({UUID})/rss\.xml", path):
                 publication = self.server.publisher.current(match[1])

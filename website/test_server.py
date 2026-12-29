@@ -217,7 +217,9 @@ class HTTPTests(unittest.TestCase):
         with urlopen(self.url + path, timeout=5) as response:
             page = response.read().decode()
         self.assertIn(f'rel="alternate" type="application/rss+xml" title="RSS" href="{path}rss.xml"', page)
-        self.assertIn(f'<a href="{path}rss.xml">RSS feed</a>', page)
+        feed_link = f'<a href="{path}rss.xml">RSS feed</a>'
+        self.assertEqual(page.count(feed_link), 1)
+        self.assertIn(f'<nav aria-labelledby="countries">{feed_link}<h1>', page)
         self.assertIn(f'id="entry-{FIRST}"', page)
 
     def test_feed_escapes_text_and_uses_the_journal_excerpt(self):
