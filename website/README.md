@@ -14,8 +14,8 @@ The server creates `website/.local/publishing-key.txt` on first start. This key 
 
 1. Find the Mac's name with `scutil --get LocalHostName`. Its address is `http://<name>.local:8765` (or use the Mac's local IP address).
 2. Open **Settings → Configure web server** in InstaBlog. Enter that address and paste the contents of the key file into **Publishing key**. Save. The address follows the shared journal. The key follows your Apple Account through iCloud Keychain.
-3. Select a date range and tap **Generate post**, then **Post**. Allow local-network access if asked. **Post** appears once the server address and publishing key are saved.
-4. **Open website** opens the published blog. On the Mac, `http://localhost:8765/` opens the blog when there is a single published blog. If several blogs are published and there is no unique main blog, the home page lists them.
+3. Open a saved entry’s details and turn on **Publish to web**. The receiver confirms publication before the private lock disappears. Use the same switch to withdraw the entry.
+4. Browse to `http://localhost:8765/` on the Mac to see the published blog.
 
 The default website header is a gradient with the blog title. Set **Blog title** in **Settings → Configure web server**. A blank title uses **My Blog**. Tap **Replace header image** to choose a photo or **Delete header image** to restore the gradient. **Save** stores your edits in the shared journal and applies them to the configured website without posting journal entries. If the server is unavailable, you can retry Save from the settings screen. Opening settings refreshes the shared header. If the journal has no header preference, the preview can show the photo already on the configured website.
 
@@ -25,9 +25,9 @@ Click a gallery photo to open the enlarged viewer. Swipe, drag horizontally or u
 
 Use **Countries** to filter published entries. **All countries** includes every entry. **Unknown Country** marks entries whose country could not be identified. When the updated app opens a configured journal or its website settings, it matches previously published entries to the journal by ID and sends available country information. This also works for entries outside the current posting date range. No repost is required.
 
-The website shows entries newest first. Copy and Email retain their existing oldest-first format. Posting is manual: editing or deleting an entry in the app never changes the website until Post is used. Deleted entries are not automatically unpublished. Selecting fewer dates does not remove older published entries.
+The website shows public entries newest first. Saving an edit to a public entry updates its existing permalink. Deleting it withdraws it before moving it to Deleted entries. Share still generates chronological Copy and Email previews.
 
-If photos have not downloaded, wait for them to appear in the journal and generate the post again. Failed uploads leave the last complete page available. If another phone publishes at the same time, tap Post again to compare against its changes. If the connection fails after the server saved a post, retrying detects those entries as unchanged.
+If a photo is unavailable, wait for it to download and retry in the entry’s details. A failed withdrawal keeps the journal entry available. Retry after restoring the connection or correcting the key.
 
 ## Apple Maps in the browser
 
@@ -47,17 +47,19 @@ Refresh the blog after adding the token. Location links on the local server will
 
 The receiver serves a public RSS 2.0 feed at `/blogs/<blog-id>/rss.xml` and links to it from the blog page. It reads the same active revision as the website. Entries appear newest first with a short text excerpt and a link to the entry on the blog page. Each entry keeps its GUID and link when edited. Set `--public-origin https://jonesblog.hatbat.net` behind the home gateway so feed URLs use the public HTTPS address. Local development uses the request's host and port.
 
-For ordinary static hosting, copy each blog's `current/index.html`, `current/apple-weather.png`, and `assets/` into one directory. The receiver applies the current design to older revisions immediately. Static exports use the design from the time of publication. Keep the key and manifests outside public web roots. The receiver handles new posts and serves the feed. The Apple Weather mark is the same bundled official attribution asset used in the app.
+Serve the public site through the receiver. It checks the current manifest before serving each asset. Keep the data directory, including historical snapshots, outside public web roots. An independent static copy cannot enforce later withdrawals.
 
 Authenticated endpoints require `Authorization: Bearer <publishing-key>`:
 
 - `GET /api/blogs/<blog-id>/manifest` returns `{revision, title, entries, headerImage}`, where entries maps BlogItem UUIDs to content fingerprints. An unpublished blog has `revision: null`. The header image is its asset filename, or `null` for the gradient.
-- `POST /api/blogs/<blog-id>/publish` accepts `{expectedRevision, title, entries, headerImage}`. Each entry has `id`, `fingerprint`, `date` (Unix seconds), `html` and `assets` (filename to base64 bytes). Only new/changed entries need sending. `expectedRevision` must be present, including when null. Omit `headerImage` to keep the current header, send `null` for the gradient, or send a base64-encoded JPEG up to 4 MB.
+- Use `POST /api/blogs/<blog-id>/entries/<entry-id>/publish`, `/edit` or `/withdraw` for a single entry. Supply the current `expectedRevision`, title and exactly one matching entry for publish/edit, or an empty `entries` array for withdrawal. Editing requires the entry to still be public. The old `/publish` endpoint accepts appearance and country metadata with an empty entry list.
 - Successful publication returns `{added, updated, unchanged}`. A stale revision returns HTTP 409; incorrect credentials return 401; requests larger than 64 MB return 413.
 
 The app fingerprints stable published content, including original photo hashes and map coordinates, not local file paths, sync state or relative dates. Images are resized to JPEG at up to 1280 pixels before uploading. A changed photo between comparison and rendering aborts the upload.
 
 ## Home hosting
+
+On first startup with an older publication, the receiver creates a private-by-default revision. This empties the public entries and RSS feed once, preserving the configured title and header. Back up the data directory before deployment. Coordinate activation with the updated app and promotion of its CloudKit fields. A rollback to the legacy receiver would also restore its unrestricted asset-serving behaviour.
 
 Set the InstaBlog server address to `https://jonesblog.hatbat.net`. The same address serves the public pages and feeds. The receiver checks the bearer key for manifest reads and uploads. See `services/jonesblog/README.md` in the home server project for deployment and data recovery. [tob-lxc-setup](https://github.com/rogernolan/tob-lxc-setup)
 
@@ -69,7 +71,7 @@ python3 -m unittest discover -s website -v
 
 These tests use temporary directories and a loopback server. They do not publish real journal data.
 
-The optional `InstaBlogWebsitePublishingUITests.testPublishToLocalServerAndRepostUnchanged` integration test posts individual days, retries an unchanged post, and posts the overlapping two-day range. It uses a separate server with disposable data:
+The optional `InstaBlogWebsitePublishingUITests.testPublishAndWithdrawFromDetail` integration test publishes and withdraws a saved entry using its detail switch. Use a separate server with disposable data.
 
 ```sh
 python3 -c 'from website.server import PublishingServer; PublishingServer(("127.0.0.1", 8766), "/tmp/instablog-publishing-tests", "test-publishing-key").serve_forever()'

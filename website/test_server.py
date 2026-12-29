@@ -11,7 +11,6 @@ import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
-from concurrent.futures import ThreadPoolExecutor
 from xml.etree import ElementTree
 
 from server import MAX_UPLOAD, Publisher, PublishingServer, PublishError, document
@@ -28,6 +27,21 @@ def entry(identifier=FIRST, text="First", date=1):
 
 
 class PublisherTests(unittest.TestCase):
+    def test_upgrade_clears_old_entries_once_and_preserves_title_and_header(self):
+        self.post([entry()])
+        path = Path(self.temporary.name) / BLOG / "current" / "manifest.json"
+        old = json.loads(path.read_text())
+        del old["entryPublishing"]
+        old["headerImage"] = "a" * 64 + ".jpg"
+        path.write_text(json.dumps(old))
+        self.publisher = Publisher(self.temporary.name)
+        migrated = self.publisher.current(BLOG)
+        self.assertEqual(migrated["entries"], {})
+        self.assertEqual(migrated["title"], old["title"])
+        self.assertEqual(migrated["headerImage"], old["headerImage"])
+        self.post([entry(SECOND)])
+        self.assertEqual(list(Publisher(self.temporary.name).current(BLOG)["entries"]), [SECOND])
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
@@ -166,12 +180,17 @@ class HTTPTests(unittest.TestCase):
             return ElementTree.fromstring(response.read()).find("channel")
 
     def publish(self, entries, title="Our Blog"):
+        if len(entries) > 1:
+            for item in entries:
+                self.publish([item], title)
+            return
         api = self.url + f"/api/blogs/{BLOG}"
         headers = {"Authorization": "Bearer test-publishing-key", "Content-Type": "application/json"}
         with urlopen(Request(api + "/manifest", headers=headers), timeout=5) as response:
             revision = json.load(response)["revision"]
         payload = {"expectedRevision": revision, "title": title, "entries": entries}
-        request = Request(api + "/publish", json.dumps(payload).encode(), headers)
+        path = f"/entries/{entries[0]['id']}/publish" if entries else "/publish"
+        request = Request(api + path, json.dumps(payload).encode(), headers)
         with urlopen(request, timeout=5) as response:
             return json.load(response)
 
@@ -298,7 +317,8 @@ class HTTPTests(unittest.TestCase):
 
         def publish(current, **changes):
             payload = {"expectedRevision": current["revision"], "title": "Our Blog", "entries": [], **changes}
-            with urlopen(Request(endpoint + "/publish", json.dumps(payload).encode(), headers)) as response:
+            path = f"/entries/{payload['entries'][0]['id']}/publish" if payload["entries"] else "/publish"
+            with urlopen(Request(endpoint + path, json.dumps(payload).encode(), headers)) as response:
                 return json.load(response)
 
         publish(manifest(), entries=[entry()])
@@ -331,55 +351,45 @@ class HTTPTests(unittest.TestCase):
             self.assertIn(b"<article>First</article>", page)
             self.assertIn(b"<article>Second</article>", page)
 
-    def test_human_overlapping_selections_edits_retries_and_two_publishers(self):
+    def test_two_devices_withdrawal_retry_and_shared_image_visibility(self):
+        api = self.url + f"/api/blogs/{BLOG}"
         headers = {"Authorization": "Bearer test-publishing-key", "Content-Type": "application/json"}
-        endpoint = self.url + f"/api/blogs/{BLOG}"
-
-        def manifest():
-            with urlopen(Request(endpoint + "/manifest", headers=headers), timeout=5) as response:
+        def change(path, entries, revision):
+            payload = {"title": "Our Blog", "entries": entries, "expectedRevision": revision}
+            request = Request(api + path, json.dumps(payload).encode(), headers)
+            with urlopen(request) as response:
                 return json.load(response)
 
-        def publish(entries, revision):
-            payload = {"expectedRevision": revision, "title": "Our Blog", "entries": entries}
-            request = Request(endpoint + "/publish", json.dumps(payload).encode(), headers)
-            try:
-                with urlopen(request, timeout=5) as response:
-                    return response.status, json.load(response)
-            except HTTPError as error:
-                return error.code, json.load(error)
-
-        third = "00000000-0000-0000-0000-000000000004"
-        fourth = "00000000-0000-0000-0000-000000000005"
-        fifth = "00000000-0000-0000-0000-000000000006"
-        a, b, c = entry(text="Entry A", date=1), entry(SECOND, "Entry B", 2), entry(third, "Entry C", 3)
-        self.assertEqual(publish([a, b], None), (200, {"added": 2, "updated": 0, "unchanged": 0}))
-        self.assertEqual(publish([b, c], manifest()["revision"]),
-                         (200, {"added": 1, "updated": 0, "unchanged": 1}))
-        edited_b = entry(SECOND, "Edited B", 2)
-        self.assertEqual(publish([edited_b, c], manifest()["revision"]),
-                         (200, {"added": 0, "updated": 1, "unchanged": 1}))
-        revision = manifest()["revision"]
-        self.assertEqual(publish([edited_b, c], revision),
-                         (200, {"added": 0, "updated": 0, "unchanged": 2}))
-        self.assertEqual(publish([c], revision),
-                         (200, {"added": 0, "updated": 0, "unchanged": 1}))
-        self.assertEqual(manifest()["revision"], revision)
-        with urlopen(self.url + f"/blogs/{BLOG}/", timeout=5) as response:
-            page = response.read().decode()
-        self.assertEqual(page.count("<article>"), 3)
-        self.assertNotIn("Entry B", page)
-        self.assertLess(page.index("Entry C"), page.index("Edited B"))
-        self.assertLess(page.index("Edited B"), page.index("Entry A"))
-
-        # Both authors read the same revision before posting overlapping entries.
-        selections = [[c, entry(fourth, "Entry D", 4)], [c, entry(fifth, "Entry E", 5)]]
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            results = list(executor.map(lambda selected: publish(selected, revision), selections))
-        self.assertEqual(sorted(status for status, _ in results), [200, 409])
-        stale = next(selected for selected, result in zip(selections, results) if result[0] == 409)
-        self.assertEqual(publish(stale, manifest()["revision"]),
-                         (200, {"added": 1, "updated": 0, "unchanged": 1}))
-        self.assertEqual(len(manifest()["entries"]), 5)
+        first, second = entry(), entry(SECOND, "Second")
+        with self.assertRaises(HTTPError) as legacy:
+            change("/publish", [first, second], None)
+        self.assertEqual(legacy.exception.code, 409)
+        photo = b"\xff\xd8\xffshared"
+        name = hashlib.sha256(photo).hexdigest() + ".jpg"
+        for post in (first, second):
+            post["html"] += f'<img src="assets/{name}">'
+            post["assets"][name] = base64.b64encode(photo).decode()
+            self.publish([post])
+        asset_url = self.url + f"/blogs/{BLOG}/assets/{name}"
+        revision = lambda: self.server.publisher.manifest(BLOG)["revision"]
+        stale = revision()
+        withdraw = f"/entries/{FIRST}/withdraw"
+        change(withdraw, [], stale)
+        change(withdraw, [], revision())
+        for rev in (stale, revision()):
+            with self.assertRaises(HTTPError) as conflict:
+                change(f"/entries/{FIRST}/edit", [first], rev)
+            self.assertEqual(conflict.exception.code, 409)
+        self.assertEqual(len(self.feed().findall("item")), 1)
+        with urlopen(asset_url) as response:
+            self.assertEqual(response.read(), photo)
+        change(f"/entries/{SECOND}/withdraw", [], revision())
+        with self.assertRaises(HTTPError) as missing:
+            urlopen(asset_url)
+        self.assertEqual(missing.exception.code, 404)
+        self.assertEqual(self.feed().findall("item"), [])
+        change(f"/entries/{FIRST}/publish", [first], revision())
+        self.assertEqual(len(self.feed().findall("item")), 1)
 
     def test_configured_web_maps_preserve_saved_coordinates_and_legacy_search(self):
         coordinate_link = ('<p class="location"><a href="https://maps.apple.com/place?'
@@ -417,7 +427,7 @@ class HTTPTests(unittest.TestCase):
         with urlopen(request) as response:
             manifest = json.load(response)
         payload = {"expectedRevision": manifest["revision"], "title": "Our Blog", "entries": [entry()]}
-        request = Request(self.url + f"/api/blogs/{BLOG}/publish", json.dumps(payload).encode(), headers)
+        request = Request(self.url + f"/api/blogs/{BLOG}/entries/{FIRST}/publish", json.dumps(payload).encode(), headers)
         with urlopen(request) as response:
             self.assertEqual(json.load(response)["added"], 1)
         with urlopen(self.url + f"/blogs/{BLOG}/") as response:

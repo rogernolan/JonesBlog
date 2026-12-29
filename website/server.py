@@ -228,6 +228,14 @@ class Publisher:
     def __init__(self, directory):
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True)
+        # Finish conversion before accepting any public requests. Each blog's
+        # active revision is also its durable migration marker.
+        for blog in self.directory.iterdir():
+            if re.fullmatch(UUID, blog.name):
+                current = self.current(blog.name)
+                if current["revision"] and not current.get("entryPublishing"):
+                    self.publish(blog.name, {"expectedRevision": current["revision"],
+                                             "title": current["title"], "entries": []}, reset=True)
 
     def current(self, blog_id):
         path = self.directory / blog_id / "current" / "manifest.json"
@@ -238,22 +246,24 @@ class Publisher:
     def manifest(self, blog_id):
         current = self.current(blog_id)
         return {"revision": current["revision"], "title": current["title"],
+                "entryPublishing": True,
                 "headerImage": current.get("headerImage"),
                 "missingCountries": [key for key, entry in current["entries"].items() if not entry.get("country")],
                 "entries": {key: value["fingerprint"] for key, value in current["entries"].items()}}
 
-    def publish(self, blog_id, request):
+    def publish(self, blog_id, request, *, reset=False, withdraw=None):
         if not isinstance(request, dict):
             raise PublishError(400, "Expected a publishing request.")
         current = self.current(blog_id)
         if "expectedRevision" not in request or request["expectedRevision"] != current["revision"]:
-            raise PublishError(409, "Another device changed the website. Tap Post again to refresh and retry.")
+            raise PublishError(409, "Another device changed the website. Refresh and retry.")
         title, incoming = request.get("title"), request.get("entries")
         if not isinstance(title, str) or not title.strip() or len(title) > 500:
             raise PublishError(400, "A blog title is required (up to 500 characters).")
         if not isinstance(incoming, list):
             raise PublishError(400, "Entries must be a list.")
-        entries = dict(current["entries"])
+        entries = {} if reset else dict(current["entries"])
+        removed = entries.pop(withdraw, None) is not None
         countries = request.get("countries", {})
         if not isinstance(countries, dict):
             raise PublishError(400, "Invalid country updates.")
@@ -324,7 +334,7 @@ class Publisher:
             entries[entry_id] = {key: entry[key] for key in ("fingerprint", "date", "html")}
             entries[entry_id]["country"] = country
 
-        if (not filled and not added and not updated and title == current["title"]
+        if (not reset and not removed and not filled and not added and not updated and title == current["title"]
                 and header_image == current.get("headerImage")):
             return {"added": 0, "updated": 0, "unchanged": unchanged}
 
@@ -341,7 +351,7 @@ class Publisher:
         revision = uuid.uuid4().hex
         snapshot = blog / "revisions" / revision
         snapshot.mkdir(parents=True)
-        manifest = {"revision": revision, "title": title, "headerImage": header_image, "entries": entries}
+        manifest = {"entryPublishing": True, "revision": revision, "title": title, "headerImage": header_image, "entries": entries}
         try:
             (snapshot / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
             (snapshot / "index.html").write_text(blog_page(manifest), encoding="utf-8")
@@ -481,6 +491,11 @@ class Handler(BaseHTTPRequestHandler):
                     raise FileNotFoundError
                 self.reply(200, rss_document(publication, self.blog_url(match[1])), "application/rss+xml; charset=utf-8")
             elif match := re.fullmatch(f"/blogs/({UUID})/assets/({ASSET})", path):
+                current = self.server.publisher.current(match[1])
+                if current.get("headerImage") != match[2] and not any(
+                    f'src="assets/{match[2]}"' in entry["html"] for entry in current["entries"].values()
+                ):
+                    raise FileNotFoundError
                 data = (self.server.publisher.directory / match[1] / "assets" / match[2]).read_bytes()
                 self.reply(200, data, "image/jpeg" if match[2].endswith(".jpg") else "image/png")
             else:
@@ -492,7 +507,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(500, {"error": "The published content could not be read."})
 
     def do_POST(self):
-        match = re.fullmatch(f"/api/blogs/({UUID})/publish", urlsplit(self.path).path)
+        match = re.fullmatch(f"/api/blogs/({UUID})/(publish|entries/({UUID})/(publish|edit|withdraw))", urlsplit(self.path).path)
         if not match:
             self.reply(404, {"error": "Not found."})
             return
@@ -507,7 +522,22 @@ class Handler(BaseHTTPRequestHandler):
                 raise PublishError(400, "The upload was interrupted. Please retry.")
             request = json.loads(raw)
             with self.server.publish_lock:
-                result = self.server.publisher.publish(match[1], request)
+                if not isinstance(request, dict):
+                    raise PublishError(400, "Expected a publishing request.")
+                incoming = request.get("entries")
+                if match[3]:
+                    if match[4] == "withdraw":
+                        valid = incoming == []
+                    else:
+                        valid = (isinstance(incoming, list) and len(incoming) == 1 and
+                                 isinstance(incoming[0], dict) and incoming[0].get("id") == match[3])
+                    if not valid:
+                        raise PublishError(400, "Expected only the selected entry.")
+                    if match[4] == "edit" and match[3] not in self.server.publisher.current(match[1])["entries"]:
+                        raise PublishError(409, "This entry was withdrawn.")
+                elif incoming:
+                    raise PublishError(409, "Update InstaBlog to publish individual entries.")
+                result = self.server.publisher.publish(match[1], request, withdraw=match[3] if match[4] == "withdraw" else None)
             self.reply(200, result)
         except PublishError as error:
             logging.warning("Publish rejected: %s", error)
