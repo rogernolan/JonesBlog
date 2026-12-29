@@ -27,6 +27,56 @@ struct AppDatabaseTests {
         }
     }
 
+    @Test(arguments: [AppDatabase.localFilename, AppDatabase.cloudFilename], [
+        "007 Repair missing media transfer state",
+        "011 Add blog item map visibility",
+    ])
+    func websiteSettingsMigrationPreservesAnExistingJournal(filename: String, previousMigration: String) throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let old = try DatabaseQueue(path: directory.appendingPathComponent(filename).path)
+        try AppDatabase.migrator.migrate(old, upTo: previousMigration)
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let blogID = try old.write { db in
+            let blogID = try Self.insertLegacyBlog(at: date, in: db)
+            let id = blogID.uuidString.lowercased()
+            try db.execute(
+                sql: """
+                    INSERT INTO blogItems (id, blogID, authorID, blogText, createdAt, updatedAt, itemDate, localDay)
+                    VALUES ('item', ?, 'author', 'Preserve me', ?, ?, ?, '2027-01-15')
+                    """,
+                arguments: [id, date, date, date]
+            )
+            try db.execute(sql: "UPDATE appWorkspaces SET activeBlogID = ?", arguments: [id])
+            return blogID
+        }
+        try old.close()
+
+        let upgraded = try filename == AppDatabase.cloudFilename
+            ? AppDatabase.makeCloudLive(in: directory)
+            : AppDatabase.makeLocalLive(in: directory)
+        defer { try? upgraded.close() }
+        try upgraded.read { db in
+            let blog = try Blog.find(db, key: blogID)
+            let workspace = try AppWorkspace.find(db, key: AppWorkspace.singletonID)
+            #expect(workspace.activeBlogID == blogID)
+            #expect(blog.title == "My Blog")
+            #expect(blog.websiteServerAddress == nil)
+            #expect(try BlogWebsiteHeader.find(blogID).fetchOne(db) == nil)
+            #expect(try String.fetchOne(db, sql: "SELECT blogText FROM blogItems WHERE id = 'item'") == "Preserve me")
+        }
+    }
+
+    private static func insertLegacyBlog(at date: Date, in db: Database) throws -> Blog.ID {
+        let id = UUID()
+        try db.execute(
+            sql: "INSERT INTO blogs (id, createdAt, updatedAt) VALUES (?, ?, ?)",
+            arguments: [id.uuidString.lowercased(), date, date]
+        )
+        return id
+    }
+
     @Test func createsOnlyTheFreshMultiPhotoSchema() throws {
         let database = try AppDatabase.makeInMemory()
 
@@ -36,7 +86,7 @@ struct AppDatabaseTests {
                 sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name != 'grdb_migrations' ORDER BY name"
             )
             #expect(tables == [
-                "appBlogIdentities", "appWorkspaces", "blogItems", "bloggers", "blogs",
+                "appBlogIdentities", "appWorkspaces", "blogItems", "blogWebsiteHeaders", "bloggers", "blogs",
                 "localJournalAdoptions", "localJournalBloggerMappings", "localJournalItemMappings",
                 "localJournalMediaMappings", "localJournalPhotoMappings",
                 "mailingLists", "mediaAssets", "photoItems", "publishEvents", "subscribers", "trips",
@@ -79,6 +129,7 @@ struct AppDatabaseTests {
             "009 Preserve photo selection order",
             "010 Round blog item altitude to whole meters",
             "011 Add blog item map visibility",
+            "012 Add shared website settings",
         ])
     }
 
@@ -429,13 +480,10 @@ struct AppDatabaseTests {
 
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let assetID: MediaAsset.ID = try database.write { db in
-            guard let blog = try (Blog.insert { Blog.Draft(createdAt: now, updatedAt: now) }
-                .returning(\.self)
-                .fetchOne(db))
-            else { throw AppDatabaseTestError.missingInsertedRecord }
+            let blogID = try Self.insertLegacyBlog(at: now, in: db)
             guard let asset = try (MediaAsset.insert {
                     MediaAsset.Draft(
-                        blogID: blog.id,
+                        blogID: blogID,
                         filename: "photo.jpg",
                         mimeType: "image/jpeg",
                         pixelWidth: 4_032,
@@ -470,13 +518,10 @@ struct AppDatabaseTests {
 
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let assetID: MediaAsset.ID = try database.write { db in
-            guard let blog = try (Blog.insert { Blog.Draft(createdAt: now, updatedAt: now) }
-                .returning(\.self)
-                .fetchOne(db))
-            else { throw AppDatabaseTestError.missingInsertedRecord }
+            let blogID = try Self.insertLegacyBlog(at: now, in: db)
             guard let asset = try (MediaAsset.insert {
                 MediaAsset.Draft(
-                    blogID: blog.id,
+                    blogID: blogID,
                     localOriginalPath: "old.jpg",
                     cloudAssetIdentifier: "remote-object",
                     contentHash: "content-hash",

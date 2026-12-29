@@ -273,9 +273,9 @@ nonisolated enum AppDatabase {
     /// in place; only the local workspace pointer is repaired.
     static func repairEmptyActiveWorkspace(in db: Database) throws {
         let workspace = try AppWorkspace.find(db, key: AppWorkspace.singletonID)
+        // Migration 008 can only read Blog columns that existed at that point.
         guard let activeBlogID = workspace.activeBlogID,
-              let activeBlog = try Blog.find(activeBlogID).fetchOne(db),
-              activeBlog.title == BootstrapDefaults.blogTitle,
+              try Blog.find(activeBlogID).select(\.title).fetchOne(db) == BootstrapDefaults.blogTitle,
               try isUntouchedBootstrapWorkspace(activeBlogID, in: db),
               let populatedBlogID = try UUID.fetchOne(
                 db,
