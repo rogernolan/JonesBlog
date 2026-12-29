@@ -6,6 +6,18 @@ import UIKit
 
 @Suite("Website publishing")
 struct WebsitePublishingTests {
+    @Test func countryCorrectionChangesPublication() throws {
+        var post = item()
+        let unknown = try snapshot(post)
+        #expect(try WebsitePostRenderer.render(unknown).country.isEmpty)
+        post.countryCode = "gb"
+        let corrected = try snapshot(post)
+        #expect(corrected.fingerprint != unknown.fingerprint)
+        #expect(try WebsitePostRenderer.render(corrected).country == "United Kingdom")
+        #expect(WebsitePostRenderer.country(code: nil, location: "Cardiff, Wales") == "United Kingdom")
+        #expect(WebsitePostRenderer.country(code: nil, location: "Paris, France") == "France")
+        #expect(WebsitePostRenderer.country(code: nil, location: "Paris") == nil)
+    }
     @Test func fingerprintIgnoresPhonePathsAndSyncStatusButDetectsPhotoAndCaptionChanges() throws {
         let firstPath = try imagePath(color: .red)
         let secondPath = firstPath + "-copy.png"

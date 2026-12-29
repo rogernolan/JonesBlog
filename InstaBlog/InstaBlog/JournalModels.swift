@@ -347,6 +347,7 @@ nonisolated struct BlogItemDisplay: Identifiable, Hashable, Sendable {
     var timeZoneIdentifier: String?
     var blogText: String
     var location: String
+    var countryCode: String?
     var latitude: Double?
     var longitude: Double?
     var altitude: Double?
@@ -366,6 +367,7 @@ nonisolated struct BlogItemDisplay: Identifiable, Hashable, Sendable {
         timeZoneIdentifier: String? = nil,
         blogText: String,
         location: String,
+        countryCode: String? = nil,
         latitude: Double? = nil,
         longitude: Double? = nil,
         altitude: Double? = nil,
@@ -384,6 +386,7 @@ nonisolated struct BlogItemDisplay: Identifiable, Hashable, Sendable {
         self.timeZoneIdentifier = timeZoneIdentifier
         self.blogText = blogText
         self.location = location
+        self.countryCode = countryCode
         self.latitude = latitude
         self.longitude = longitude
         self.altitude = altitude

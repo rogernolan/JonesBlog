@@ -22,6 +22,7 @@ nonisolated struct WebsiteEntryUpload: Encodable, Sendable {
     let date: TimeInterval
     let html: String
     let assets: [String: Data]
+    var country: String
 }
 
 nonisolated enum WebsitePublishingError: LocalizedError {
@@ -40,11 +41,30 @@ nonisolated enum WebsitePostRenderer {
         let text: String
         let location: String
         let locationMapURL: String?
+        let country: String?
         let photos: [Photo]
         let pins: [Pin]
 
         struct Photo: Encodable { let caption: String; let hash: String }
         struct Pin: Encodable { let latitude: Double; let longitude: Double; let title: String }
+    }
+
+    private static let countryNames: [String: String] = {
+        let english = Locale(identifier: "en_GB")
+        return Dictionary(uniqueKeysWithValues: Locale.Region.isoRegions.compactMap { region in
+            english.localizedString(forRegionCode: region.identifier).map { (region.identifier, $0) }
+        })
+    }()
+
+    static func country(code: String?, location: String?) -> String? {
+        if let code, let name = countryNames[code.uppercased()] { return name }
+        guard let suffix = location?.components(separatedBy: ",").last?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !suffix.isEmpty else { return nil }
+        if ["UK", "United Kingdom", "England", "Scotland", "Wales", "Northern Ireland"]
+            .contains(where: { $0.caseInsensitiveCompare(suffix) == .orderedSame }) { return "United Kingdom" }
+        // A town alone (for example, Lebanon) does not establish its country.
+        guard location?.contains(",") == true else { return nil }
+        return countryNames.values.first { $0.caseInsensitiveCompare(suffix) == .orderedSame }
     }
 
     static func snapshots(days: [DayPostDisplay]) throws -> [WebsiteEntrySnapshot] {
@@ -63,6 +83,7 @@ nonisolated enum WebsitePostRenderer {
                     date: item.date.timeIntervalSince1970,
                     metadata: metadata(for: item), text: item.blogText, location: item.location,
                     locationMapURL: locationMapURL(for: item)?.absoluteString,
+                    country: country(code: item.countryCode, location: item.location),
                     photos: zip(item.photos, hashes).map { .init(caption: $0.0.caption, hash: $0.1) },
                     pins: pins.map { .init(latitude: $0.latitude, longitude: $0.longitude, title: $0.title) }
                 )
@@ -118,7 +139,8 @@ nonisolated enum WebsitePostRenderer {
         </article>
         """
         return WebsiteEntryUpload(id: snapshot.id, fingerprint: snapshot.fingerprint,
-                                  date: snapshot.item.date.timeIntervalSince1970, html: body, assets: assets)
+                                  date: snapshot.item.date.timeIntervalSince1970, html: body, assets: assets,
+                                  country: country(code: snapshot.item.countryCode, location: snapshot.item.location) ?? "")
     }
 
     private static func locationMapURL(for item: BlogItemDisplay) -> URL? {
