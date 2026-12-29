@@ -93,6 +93,42 @@ nonisolated struct WebsitePublishingService: Sendable {
         configuration.serverURL.appending(path: "blogs/\(blogID.uuidString.lowercased())/")
     }
 
+    func updateAppearance(for blogID: UUID, title: String?, fallbackTitle: String, header: WebsiteHeaderChange?) async throws {
+        let path = "api/blogs/\(blogID.uuidString.lowercased())"
+        let manifest: Manifest = try await request(path: path + "/manifest")
+        let nextTitle = title ?? manifest.title ?? fallbackTitle
+        if header != nil, !manifest.supportsHeaderChanges {
+            throw WebsitePublishingError.message("Update the web server to change the header image.")
+        }
+        let changedHeader = header.flatMap { $0.filename == manifest.headerImage ? nil : $0 }
+        guard nextTitle != manifest.title || changedHeader != nil else { return }
+        let upload = Upload(expectedRevision: manifest.revision, title: nextTitle, entries: [], headerImage: changedHeader)
+        let body = try await JournalMutationRunner.run { try JSONEncoder().encode(upload) }
+        let _: WebsitePublishResult = try await request(path: path + "/publish", body: body)
+    }
+
+    static func publishedHeader(for blogID: UUID, serverURL: URL, send: SendRequest = { try await session.data(for: $0) }) async throws -> Data? {
+        let blogURL = serverURL.appending(path: "blogs/\(blogID.uuidString.lowercased())/")
+        let (page, pageResponse) = try await send(URLRequest(url: blogURL))
+        let status = (pageResponse as? HTTPURLResponse)?.statusCode
+        if status == 404 { return nil }
+        guard status == 200 else {
+            throw WebsitePublishingError.message("The published blog page could not be read.")
+        }
+        // Read only the image in the publisher's header, never a journal entry photo.
+        let markup = String(decoding: page, as: UTF8.self)
+        guard let header = markup.range(of: #"<header\b[^>]*>[\s\S]*?</header>"#, options: .regularExpression),
+              let source = markup[header].firstMatch(of: /<img src="assets\/([0-9a-f]{64}\.jpg)"/) else { return nil }
+        let filename = String(source.1)
+        let url = blogURL.appending(path: "assets/\(filename)")
+        let (data, response) = try await send(URLRequest(url: url))
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              data.count <= 4 * 1_024 * 1_024, WebsitePostRenderer.hash(data) + ".jpg" == filename else {
+            throw WebsitePublishingError.message("The published header image could not be downloaded.")
+        }
+        return data
+    }
+
     func publish(
         _ selection: WebsitePublicationSelection,
         header: WebsiteHeaderChange? = nil,

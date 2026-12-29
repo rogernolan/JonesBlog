@@ -182,12 +182,64 @@ struct WebsitePublishingTests {
         #expect(await transport.requests.count == 1)
     }
 
+    @Test func savingAppearanceOnlyChangesTheEditedWebsiteFields() async throws {
+        let transport = PublishingTestTransport(supportsHeaderChanges: true, headerImage: "existing.jpg")
+        let publisher = try service(transport)
+        let blogID = UUID()
+        try await publisher.updateAppearance(for: blogID, title: "New title", fallbackTitle: "My Blog", header: nil)
+        let titleOnly = try uploadJSON(await transport.requests)
+        #expect(titleOnly["title"] as? String == "New title")
+        #expect(titleOnly["headerImage"] == nil)
+        #expect((titleOnly["entries"] as? [Any])?.isEmpty == true)
+        try await publisher.updateAppearance(for: blogID, title: nil, fallbackTitle: "Stale title", header: .gradient)
+        let removal = try uploadJSON(await transport.requests)
+        #expect(removal["title"] as? String == "Our Blog")
+        #expect(removal["headerImage"] is NSNull)
+        let image = Data([0xff, 0xd8, 0xff])
+        try await publisher.updateAppearance(for: blogID, title: nil, fallbackTitle: "My Blog", header: .photo(image))
+        let replacement = try uploadJSON(await transport.requests)
+        #expect(replacement["headerImage"] as? String == image.base64EncodedString())
+        #expect((replacement["entries"] as? [Any])?.isEmpty == true)
+    }
+
     @Test func savedServerAndKeyFromOlderVersionsDecodeWithoutAHeaderPreference() throws {
         let saved = Data(#"{"serverURL":"https://example.com","publishingKey":"test-publishing-key"}"#.utf8)
         let configuration = try JSONDecoder().decode(WebsitePublishingConfiguration.self, from: saved)
         #expect(configuration.serverURL.absoluteString == "https://example.com")
         #expect(configuration.publishingKey == "test-publishing-key")
         #expect(try WebsitePublishingConfigurationStore.header(for: UUID(), in: configuration) == nil)
+    }
+
+    @Test func missingSharedHeaderDownloadsPublishedPhotoFromTheSameBlog() async throws {
+        let blogID = UUID()
+        let photo = imageData(color: .blue)
+        let filename = WebsitePostRenderer.hash(photo) + ".jpg"
+        let serverURL = try #require(URL(string: "http://localhost:8765"))
+        let result = try await WebsitePublishingService.publishedHeader(for: blogID, serverURL: serverURL) { request in
+            let url = try #require(request.url)
+            #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+            let data: Data
+            if url.lastPathComponent == blogID.uuidString.lowercased() {
+                data = Data("<header><h1>Blog</h1><img src=\"assets/\(filename)\" alt=\"\"></header>".utf8)
+            } else {
+                #expect(url.path == "/blogs/\(blogID.uuidString.lowercased())/assets/\(filename)")
+                data = photo
+            }
+            return (data, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        #expect(result == photo)
+    }
+
+    @Test func gradientHeaderDoesNotDownloadAnEntryPhoto() async throws {
+        let serverURL = try #require(URL(string: "http://localhost:8765"))
+        let result = try await WebsitePublishingService.publishedHeader(for: UUID(), serverURL: serverURL) { request in
+            let url = try #require(request.url)
+            #expect(!url.path.contains("assets/"))
+            let filename = String(repeating: "a", count: 64) + ".jpg"
+            let html = "<header class=\"gradient-header\"><h1>Blog</h1></header><article><img src=\"assets/\(filename)\"></article>"
+            return (Data(html.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        #expect(result == nil)
     }
 
     @Test func publishingKeyRemainsBoundToItsServerOrigin() throws {

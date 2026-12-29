@@ -17,7 +17,7 @@ The server creates `website/.local/publishing-key.txt` on first start. This key 
 3. Select a date range and tap **Generate post**, then **Post**. Allow local-network access if asked. **Post** appears once the server address and publishing key are saved.
 4. **Open website** opens the published blog. On the Mac, `http://localhost:8765/` opens the blog when there is a single published blog. If several blogs are published and there is no unique main blog, the home page lists them.
 
-The default website header is a gradient with the blog title. Set **Blog title** in **Settings → Configure web server**. A blank title uses **My Blog**. Tap **Replace header image** to choose a photo or **Delete header image** to restore the gradient. Save to sync the title and header with the journal, then post the blog to update the website.
+The default website header is a gradient with the blog title. Set **Blog title** in **Settings → Configure web server**. A blank title uses **My Blog**. Tap **Replace header image** to choose a photo or **Delete header image** to restore the gradient. **Save** stores your edits in the shared journal and applies them to the configured website without posting journal entries. If the server is unavailable, you can retry Save from the settings screen. Opening settings refreshes the shared header. If the journal has no header preference, the preview can show the photo already on the configured website.
 
 To share the publishing key, add an entry in Apple's Passwords app for the server's address, with the publishing key in the password field. Move the entry to a shared password group for the people who publish to the server. In InstaBlog, tap **Publishing key**, choose the entry using Password AutoFill, then tap **Save**.
 
