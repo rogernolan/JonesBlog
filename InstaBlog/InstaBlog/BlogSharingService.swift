@@ -44,6 +44,7 @@ protocol BlogSharingServiceProtocol: Sendable {
     var sharingSyncEngine: SyncEngine? { get }
     func restoreAcceptedSharedBlogIfNeeded() async
     func synchronizeCloudState() async
+    func refreshWebsiteHeader(for blogID: Blog.ID) async throws -> Data?
     func recoverSharedJournalRelationships() async
     func shareState(for blogID: Blog.ID) async -> BlogShareState
     func prepareShare(for blogID: Blog.ID, title: String) async throws -> SharedRecord
@@ -54,6 +55,7 @@ protocol BlogSharingServiceProtocol: Sendable {
 
 extension BlogSharingServiceProtocol {
     var sharingSyncEngine: SyncEngine? { nil }
+    func refreshWebsiteHeader(for blogID: Blog.ID) async throws -> Data? { nil }
 }
 
 @MainActor
@@ -134,6 +136,33 @@ final class BlogSharingService: BlogSharingServiceProtocol {
 
     func synchronizeCloudState() async {
         await synchronizeCloudState(restartingEngine: false)
+    }
+
+    func refreshWebsiteHeader(for blogID: Blog.ID) async throws -> Data? {
+        try await synchronizationGate.run { [syncEngine] in
+            try await syncEngine.fetchChanges()
+        }
+        // An existing share can predate this app's registration of the header table.
+        // A change-token fetch alone may never replay the original header record.
+        let id: CKRecord.ID? = try await database.read { db in
+            if try BlogWebsiteHeader.find(blogID).fetchOne(db) != nil { return nil }
+            let blog = try Blog.find(db, key: blogID)
+            guard let parent = try SyncMetadata.find(blog.syncMetadataID).fetchOne(db) else { return nil }
+            let child = BlogWebsiteHeader(blogID: blogID, image: nil).syncMetadataID
+            return CKRecord.ID(recordName: "\(child.recordPrimaryKey):\(child.recordType)",
+                               zoneID: CKRecordZone.ID(zoneName: parent.zoneName, ownerName: parent.ownerName))
+        }
+        guard let id else { return nil }
+        let container = AppCloudKitConfiguration.containerIdentifier.map(CKContainer.init(identifier:)) ?? .default()
+        let cloud = id.zoneID.ownerName == CKCurrentUserDefaultName ? container.privateCloudDatabase : container.sharedCloudDatabase
+        do {
+            let record = try await cloud.record(for: id)
+            guard let asset = record["image"] as? CKAsset else { return nil }
+            guard let file = asset.fileURL else { throw CocoaError(.fileReadNoSuchFile) }
+            return try await JournalMutationRunner.run { try Data(contentsOf: file) }
+        } catch let error as CKError where error.code == .unknownItem {
+            return nil
+        }
     }
 
     func recoverSharedJournalRelationships() async {

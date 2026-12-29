@@ -2,6 +2,25 @@ import XCTest
 
 final class InstaBlogWebsitePublishingUITests: InstaBlogUITestCase {
     @MainActor
+    func testSaveUpdatesWebsiteTitleBeforeAnyPost() async throws {
+        guard let server = ProcessInfo.processInfo.environment["INSTABLOG_WEBSITE_TEST_SERVER"] else {
+            throw XCTSkip("Local publishing integration server is not configured.")
+        }
+        let app = makeApp()
+        app.launchEnvironment["INSTABLOG_UI_TEST_WEBSITE_ACCOUNT"] = UUID().uuidString
+        app.launchArguments += ["-ui-testing-seed-website-publishing", "-ui-testing-open-tab=settings"]
+        app.launch()
+        let name = "Save test " + UUID().uuidString
+        configureServer(server, in: app, title: name)
+        // Use an isolated server for this test so its root opens this blog.
+        let url = try XCTUnwrap(URL(string: server))
+        let (data, response) = try await URLSession.shared.data(from: url)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        let page = String(decoding: data, as: UTF8.self)
+        XCTAssertTrue(page.contains("<h1>\(name)</h1>") || page.contains(">\(name)</a>"))
+    }
+
+    @MainActor
     func testBlogTitleUpdatesGradientAndPersistsWithoutServerSettings() throws {
         let app = makeApp()
         app.launchEnvironment["INSTABLOG_UI_TEST_WEBSITE_ACCOUNT"] = UUID().uuidString
@@ -159,13 +178,21 @@ final class InstaBlogWebsitePublishingUITests: InstaBlogUITestCase {
     }
 
     @MainActor
-    private func configureServer(_ server: String, in app: XCUIApplication) {
+    private func configureServer(_ server: String, in app: XCUIApplication, title: String? = nil) {
         let settings = app.buttons["Configure web server"]
         XCTAssertTrue(settings.waitForExistence(timeout: uiLoadTimeout))
         settings.tap()
         XCTAssertTrue(app.navigationBars["Configure web server"].waitForExistence(timeout: uiLoadTimeout))
         XCTAssertTrue(app.buttons["Replace header image"].exists)
         XCTAssertTrue(app.buttons["Delete header image"].exists)
+        if let title {
+            let field = app.textFields["Website blog title"]
+            field.tap()
+            field.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5)).tap()
+            let previous = field.value as? String ?? ""
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: previous.count))
+            field.typeText(title)
+        }
         let address = app.textFields["Website server address"]
         XCTAssertTrue(address.waitForExistence(timeout: uiLoadTimeout))
         address.tap()

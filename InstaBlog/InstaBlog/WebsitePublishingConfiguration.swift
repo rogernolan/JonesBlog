@@ -157,6 +157,7 @@ struct WebsitePublishingSettingsView: View {
     let blogID: UUID
     let blogTitle: String
     let store: WebsiteSettingsStore
+    let refreshSharedHeader: () async throws -> Data?
 
     @Environment(\.dismiss) private var dismiss
     @State private var savedTitle: String?
@@ -164,6 +165,7 @@ struct WebsitePublishingSettingsView: View {
     @State private var serverAddress = ""
     @State private var publishingKey = ""
     @State private var savedHeader: WebsiteHeaderChange?
+    @State private var downloadedHeader: Data?
     @State private var pendingHeader: WebsiteHeaderChange?
     @State private var selectedPhoto: PhotosPickerItem?
     @State private var errorMessage: String?
@@ -175,7 +177,7 @@ struct WebsitePublishingSettingsView: View {
     private var title: String { editedTitle ?? savedTitle ?? blogTitle }
 
     private var headerImage: UIImage? {
-        guard case .photo(let data) = pendingHeader ?? savedHeader else { return nil }
+        guard case .photo(let data) = pendingHeader ?? savedHeader ?? downloadedHeader.map(WebsiteHeaderChange.photo) else { return nil }
         return UIImage(data: data)
     }
 
@@ -258,6 +260,23 @@ struct WebsitePublishingSettingsView: View {
         .task(id: selectedPhoto) {
             if let selectedPhoto { await loadPhoto(selectedPhoto) }
         }
+        .task(id: blogID) {
+            do {
+                downloadedHeader = try await refreshSharedHeader()
+            } catch {
+                guard !Task.isCancelled else { return }
+                AppTelemetry.log("Shared header refresh failed", category: "publishing", level: .error, error: error)
+            }
+            do {
+                let saved = try await store.load(for: blogID)
+                if downloadedHeader == nil, saved.header == nil, !saved.serverAddress.isEmpty {
+                    let url = try WebsitePublishingConfiguration.serverURL(for: saved.serverAddress)
+                    downloadedHeader = try await WebsitePublishingService.publishedHeader(for: blogID, serverURL: url)
+                }
+            } catch {
+                if !Task.isCancelled { report(error) }
+            }
+        }
         .alert("Web server settings", isPresented: Binding(
             get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }
         )) {
@@ -287,6 +306,21 @@ struct WebsitePublishingSettingsView: View {
                 try await store.save(
                     draft, for: blogID, titleEdited: editedTitle != nil, addressEdited: addressEdited, keyEdited: keyEdited
                 )
+                if editedTitle != nil || pendingHeader != nil {
+                    let saved = try await store.load(for: blogID)
+                    if let connection = try saved.connection() {
+                        do {
+                            try await WebsitePublishingService(configuration: connection).updateAppearance(
+                                for: blogID, title: editedTitle != nil ? saved.title : nil,
+                                fallbackTitle: saved.title, header: pendingHeader
+                            )
+                        } catch {
+                            throw WebsitePublishingError.message("Settings were saved to the journal. The website update failed. \(error.localizedDescription) Tap Save to retry.")
+                        }
+                    } else if !saved.serverAddress.isEmpty {
+                        throw WebsitePublishingError.message("Settings were saved to the journal. Enter the publishing key and tap Save to update the website.")
+                    }
+                }
                 dismiss()
             } catch {
                 report(error)

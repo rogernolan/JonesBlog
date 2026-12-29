@@ -245,7 +245,8 @@ struct SettingsView: View {
                             WebsitePublishingSettingsView(
                                 blogID: blog.id,
                                 blogTitle: blog.title,
-                                store: WebsiteSettingsStore(database: journalService.database)
+                                store: WebsiteSettingsStore(database: journalService.database),
+                                refreshSharedHeader: { try await sharingService?.refreshWebsiteHeader(for: blog.id) }
                             )
                         } label: {
                             HStack(spacing: 12) {
