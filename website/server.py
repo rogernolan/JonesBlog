@@ -67,9 +67,16 @@ footer img { width: 110px; height: 20px; border-radius: 0; margin-bottom: 8px; }
 .viewer figcaption { flex: none; max-width: 100%; }
 @media (max-width: 480px) { main { --entry-padding: 16px; padding: 0 12px 40px; } }
 .blog { display: grid; max-width: 1500px; grid-template-columns: minmax(0, 1fr) minmax(0, 4fr); column-gap: 28px; }
-.blog nav { grid-area: 1 / 1 / 3 / 2; padding-top: 18px; }
+.sidebar { display: contents; }
+.blog nav { padding-top: 18px; }
+.weather-credit { font-size: .625rem; line-height: 1.4; }
+.weather-credit img { margin-bottom: 2px; }
 @media (min-width: 701px) {
-    .blog nav { position: sticky; top: 0; align-self: start; max-height: 100dvh; overflow-y: auto; }
+    .blog { grid-template-rows: auto 1fr; padding-bottom: 0; }
+    .blog .entries { padding-bottom: 60px; }
+    .sidebar { grid-area: 1 / 1 / 3 / 2; display: flex; flex-direction: column; position: sticky; top: 0; align-self: start; height: 100dvh; padding-bottom: 12px; }
+    .sidebar nav { overflow-y: auto; }
+    .sidebar .weather-credit { margin-top: auto; padding-top: 12px; }
 }
 .blog nav h1 { text-align: left; }
 .blog nav h2 { font-size: 1.18rem; color: #494949; margin: 1.4rem 0 .5rem; }
@@ -88,6 +95,7 @@ footer img { width: 110px; height: 20px; border-radius: 0; margin-bottom: 8px; }
     .blog nav h2 { display: inline; margin-right: .5em; }
     .blog nav select { display: inline-block; }
     .blog nav button { display: none; }
+    .sidebar .weather-credit { order: 1; margin-top: 16px; }
 }
 """
 
@@ -109,13 +117,14 @@ def document(title, body, header_image=None, navigation=""):
         header = f'<header>{heading}<img src="assets/{header_image}" alt=""></header>'
     else:
         header = f'<header class="gradient-header">{heading}</header>'
+    credit = ('<footer class="weather-credit"><img src="apple-weather.png" alt="Apple Weather">'
+              '<a href="https://developer.apple.com/weatherkit/data-source-attribution/">Weather data sources</a></footer>')
+    sidebar = f'<aside class="sidebar">{navigation}{credit}</aside>' if navigation else ''
     return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             f'<title>{html.escape(title)}</title><style>{CSS}</style></head>'
-            f'<body><main class="{"blog" if navigation else "index"}">{header}{navigation}<div class="entries">' + body +
-            '<footer><img src="apple-weather.png" alt="Apple Weather">'
-            '<a href="https://developer.apple.com/weatherkit/data-source-attribution/">Weather data sources</a>'
-            f'</footer></div></main><script>{GALLERY_SCRIPT}</script></body></html>')
+            f'<body><main class="{"blog" if navigation else "index"}">{header}{sidebar}<div class="entries">' + body +
+            ('' if navigation else credit) + f'</div></main><script>{GALLERY_SCRIPT}</script></body></html>')
 
 
 class ExcerptParser(HTMLParser):
@@ -480,10 +489,8 @@ class Handler(BaseHTTPRequestHandler):
                 blog_path = f"/blogs/{match[1]}/rss.xml"
                 discovery = f'<link rel="alternate" type="application/rss+xml" title="RSS" href="{blog_path}">'
                 data = data.replace(b"</head>", discovery.encode() + b"</head>", 1)
-                footer, separator, tail = data.rpartition(b"</footer>")
-                if separator:
-                    feed_link = f' <a href="{blog_path}">RSS feed</a>'
-                    data = footer + feed_link.encode() + separator + tail
+                feed_link = f'<footer><a href="{blog_path}">RSS feed</a></footer>'
+                data = data.replace(b"</div></main><script>", feed_link.encode() + b"</div></main><script>", 1)
                 self.reply(200, data, "text/html; charset=utf-8")
             elif match := re.fullmatch(rf"/blogs/({UUID})/rss\.xml", path):
                 publication = self.server.publisher.current(match[1])
