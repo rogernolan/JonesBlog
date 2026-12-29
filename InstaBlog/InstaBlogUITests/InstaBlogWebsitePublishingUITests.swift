@@ -46,28 +46,18 @@ final class InstaBlogWebsitePublishingUITests: InstaBlogUITestCase {
         ])
         app.launch()
         configureServer(server, in: app)
-        let notNow = app.buttons["Not Now"]
-        if notNow.waitForExistence(timeout: 3) {
-            notNow.tap()
-            XCTAssertTrue(waitForPredicate(NSPredicate(format: "exists == false"), on: notNow))
-        }
+        let share = app.buttons["Share"]
         if app.buttons["Show menu"].exists {
-            app.buttons["Show menu"].tap()
+            tapDismissingSavePassword(app.buttons["Show menu"], revealing: share, in: app)
         }
-        app.buttons["Share"].tap()
         let generate = app.buttons["Generate shared post"]
-        XCTAssertTrue(generate.waitForExistence(timeout: uiLoadTimeout))
+        tapDismissingSavePassword(share, revealing: generate, in: app)
         XCTAssertFalse(app.buttons["Configure web server"].exists)
         XCTAssertFalse(app.buttons["Website publishing"].exists)
-        generate.tap()
         let post = app.buttons["Post to website"]
-        XCTAssertTrue(post.waitForExistence(timeout: uiLoadTimeout))
+        tapDismissingSavePassword(generate, revealing: post, in: app)
         XCTAssertTrue(app.webViews.staticTexts["A quiet morning in the harbour before the day's notes."].waitForExistence(timeout: uiLoadTimeout))
-        // iOS can defer this system sheet until the preview has appeared.
-        if notNow.waitForExistence(timeout: 3) {
-            notNow.tap()
-            XCTAssertTrue(waitForPredicate(NSPredicate(format: "exists == false"), on: notNow))
-        }
+        dismissSavePasswordIfPresent(using: savePasswordDismissButton(in: app))
         XCTAssertTrue(waitForPredicate(NSPredicate(format: "isHittable == true"), on: post))
         let preview = XCTAttachment(screenshot: app.screenshot())
         preview.name = "Website publishing preview"
@@ -130,9 +120,8 @@ final class InstaBlogWebsitePublishingUITests: InstaBlogUITestCase {
         app.launch()
         let generate = app.buttons["Generate shared post"]
         XCTAssertTrue(generate.waitForExistence(timeout: uiLoadTimeout))
-        generate.tap()
         let post = app.buttons["Post to website"]
-        XCTAssertTrue(post.waitForExistence(timeout: uiLoadTimeout))
+        tapDismissingSavePassword(generate, revealing: post, in: app)
 
         post.tap()
         XCTAssertTrue(waitForPredicate(NSPredicate(format: "isEnabled == false"), on: post))
@@ -191,7 +180,43 @@ final class InstaBlogWebsitePublishingUITests: InstaBlogUITestCase {
             key.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count))
         }
         key.typeText("test-publishing-key")
-        app.buttons["Save"].tap()
-        XCTAssertTrue(app.buttons["Configure web server"].waitForExistence(timeout: uiLoadTimeout))
+        tapDismissingSavePassword(app.buttons["Save"], revealing: settings, in: app)
+    }
+
+    @MainActor
+    private func tapDismissingSavePassword(
+        _ button: XCUIElement,
+        revealing destination: XCUIElement,
+        in app: XCUIApplication
+    ) {
+        let notNow = savePasswordDismissButton(in: app)
+        dismissSavePasswordIfPresent(using: notNow)
+        button.tap()
+        let destinationOrPrompt = NSPredicate { _, _ in
+            destination.exists || notNow.exists
+        }
+        XCTAssertTrue(waitForPredicate(destinationOrPrompt, on: app))
+        if dismissSavePasswordIfPresent(using: notNow), !destination.exists {
+            button.tap()
+        }
+        XCTAssertTrue(destination.waitForExistence(timeout: uiLoadTimeout))
+    }
+
+    @MainActor
+    private func savePasswordDismissButton(in app: XCUIApplication) -> XCUIElement {
+        // The system can present this as a sheet or an alert after navigation has started.
+        app.descendants(matching: .any)
+            .matching(identifier: "Save Password?")
+            .buttons["Not Now"]
+            .firstMatch
+    }
+
+    @MainActor
+    @discardableResult
+    private func dismissSavePasswordIfPresent(using notNow: XCUIElement) -> Bool {
+        guard notNow.exists else { return false }
+        notNow.tap()
+        XCTAssertTrue(notNow.waitForNonExistence(timeout: uiLoadTimeout))
+        return true
     }
 }
