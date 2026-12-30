@@ -34,9 +34,13 @@ struct PostMapContentTests {
         let originalWindow = scene.keyWindow
         let window = UIWindow(windowScene: scene)
         window.frame = scene.effectiveGeometry.coordinateSpace.bounds
+        // Keep the full portrait photo inside the screenshot used to measure its height.
+        let contentWidth = min(window.bounds.width - 36, 320)
         let controller = UIHostingController(rootView: NavigationStack {
             ScrollView {
-                BlogItemCard(item: post, dayItems: [post]).padding(18)
+                BlogItemCard(item: post, dayItems: [post])
+                    .frame(width: contentWidth)
+                    .padding(18)
             }
             .environment(\.journalViewportSize, window.bounds.size)
         })
@@ -46,19 +50,36 @@ struct PostMapContentTests {
             window.isHidden = true
             originalWindow?.makeKeyAndVisible()
         }
-        try await Task.sleep(for: .seconds(1))
         controller.view.layoutIfNeeded()
-        let map = try #require(findMap(in: controller.view))
-        let contentWidth = window.bounds.width - 36
-        #expect(abs(map.bounds.width - contentWidth) < 1)
-        #expect(abs(map.bounds.width - map.bounds.height) < 1)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
-        let rendered = UIGraphicsImageRenderer(size: window.bounds.size, format: format).image { _ in
-            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
-        }
-        try #require(rendered.pngData()).write(to: FileManager.default.temporaryDirectory
-            .appendingPathComponent("map-photo-render-\(photoAspectRatio).png"))
+        let renderer = UIGraphicsImageRenderer(size: window.bounds.size, format: format)
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(10))
+        var photoRows: [Int]
+        repeat {
+            let rendered = renderer.image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            photoRows = try magentaRows(in: rendered)
+            if !photoRows.isEmpty || clock.now >= deadline {
+                try #require(rendered.pngData()).write(to: FileManager.default.temporaryDirectory
+                    .appendingPathComponent("map-photo-render-\(photoAspectRatio).png"))
+                break
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        } while true
+
+        let map = try #require(findMap(in: controller.view))
+        #expect(abs(map.bounds.width - contentWidth) < 1)
+        #expect(abs(map.bounds.width - map.bounds.height) < 1)
+        let firstRow = try #require(photoRows.first)
+        let lastRow = try #require(photoRows.last)
+        let height = lastRow - firstRow + 1
+        #expect(abs(Double(height) - Double(contentWidth) / photoAspectRatio) < 3)
+    }
+
+    private func magentaRows(in rendered: UIImage) throws -> [Int] {
         let cgImage = try #require(rendered.cgImage)
         var pixels = [UInt8](repeating: 0, count: cgImage.width * cgImage.height * 4)
         try pixels.withUnsafeMutableBytes { buffer in
@@ -68,14 +89,10 @@ struct PostMapContentTests {
                                                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
             context.draw(cgImage, in: CGRect(x: 0, y: 0, width: cgImage.width, height: cgImage.height))
         }
-        let photoRows = (0..<cgImage.height).filter { y in
+        return (0..<cgImage.height).filter { y in
             let offset = (y * cgImage.width + cgImage.width / 2) * 4
             return pixels[offset] > 240 && pixels[offset + 1] < 20 && pixels[offset + 2] > 240
         }
-        let firstRow = try #require(photoRows.first)
-        let lastRow = try #require(photoRows.last)
-        let height = lastRow - firstRow + 1
-        #expect(abs(Double(height) - Double(contentWidth) / photoAspectRatio) < 3)
     }
 
     @MainActor @Test(arguments: [false, true])
