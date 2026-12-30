@@ -80,7 +80,8 @@ footer img { width: 110px; height: 20px; border-radius: 0; margin-bottom: 8px; }
 }
 .blog nav h1 { text-align: left; }
 .blog nav a { display: block; width: fit-content; color: #984b09; }
-.blog nav h2 { font-size: 1.18rem; color: #494949; margin: 1.4rem 0 .5rem; }
+.blog nav a[href$="rss.xml"] { font-size: .875rem; }
+.blog nav h2 { font-size: 1.18rem; color: #494949; margin: 2.25rem 0 .5rem; }
 .blog nav button, .trip-links a { display: block; max-width: 100%; padding: .45rem .6rem; border: 0; background: transparent; color: #984b09; text-align: left; text-decoration: underline; text-underline-offset: .15em; font: inherit; overflow-wrap: anywhere; cursor: pointer; }
 .blog nav button[aria-pressed=true], .trip-links a[aria-current=page] { font-weight: bold; background: #e7e4dc; border-radius: .3rem; }
 .blog nav select { display: none; max-width: 100%; font: inherit; }
