@@ -178,7 +178,7 @@ struct JournalView: View {
         }
             .onChange(of: sortOrder) { _, newValue in
                 displayedTripStorage = TripDisplay.re_sorted(trip, newestFirst: newValue == .newestFirst)
-                scrollPosition.scrollTo(edge: readingEdge)
+                scrollPosition.scrollTo(edge: trip.isCurrent ? .top : readingEdge)
             }
             .onChange(of: trip) { oldTrip, newTrip in
                 displayedTripStorage = TripDisplay.re_sorted(newTrip, newestFirst: sortOrder == .newestFirst)
