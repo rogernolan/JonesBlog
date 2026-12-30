@@ -490,6 +490,7 @@ struct BlogItemCard: View {
     var onRecover: ((BlogItem.ID) -> Void)? = nil
 
     @StateObject private var editorState = InlineEditorState()
+    @State private var metadataPillHeight: CGFloat = 29
     @State private var isEditingText = false
     @State private var isShowingLocationMap = false
     @State private var editorHeight: CGFloat = InlineTextEditorMetrics.minHeight
@@ -530,13 +531,8 @@ struct BlogItemCard: View {
                 .buttonStyle(.plain)
                 .accessibilityHint("Opens a map of this location")
             }
-            if item.publicationUnconfirmed {
+            if item.isPublished && item.publicationUnconfirmed {
                 Label("Website status unconfirmed", systemImage: "icloud.slash").font(.caption)
-            } else if !item.isPublished {
-                Image(systemName: "lock.fill")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(AppColors.alertRed)
-                    .accessibilityLabel("Private")
             }
             if item.syncStatus == .failed {
                 SyncStatusIndicator(status: item.syncStatus).font(.caption)
@@ -639,13 +635,14 @@ struct BlogItemCard: View {
             if !item.photos.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     BlogItemPhotoStrip(photos: item.photos, syncStatus: item.syncStatus)
-                    photoMetadataPill
+                    metadataRow
                 }
             } else if !isMapOnly {
-                metadataPill.foregroundStyle(.secondary)
+                metadataRow
             }
             if item.showMap {
                 PostMapView(pins: PostMapContent.pins(for: item, dayItems: dayItems))
+                if isMapOnly { publicationLock }
             }
             if isEditingText, inlineEditingEnabled {
                 inlineTextEditor
@@ -833,22 +830,44 @@ struct BlogItemCard: View {
         commitInlineEditing()
     }
 
-    private var metadataPill: some View {
-        metadataPillContent
-            .background(.regularMaterial.opacity(0.75), in: .rect(cornerRadius: 12))
-            .modifier(MetadataPillAccessibility(label: metadataAccessibilityLabel))
-            .alignmentGuide(.blogItemMetadataCenter) { dimensions in
-                dimensions[VerticalAlignment.center]
-            }
+    @ViewBuilder
+    private var publicationLock: some View {
+        if !item.isPublished {
+            let lockSize = metadataPillHeight * 0.8
+            Image(systemName: "lock.fill")
+                .resizable()
+                .scaledToFit()
+                .frame(width: lockSize, height: lockSize, alignment: .leading)
+                .scaleEffect(x: 1, y: 0.8)
+                .frame(height: lockSize * 0.8)
+                .foregroundStyle(AppColors.alertRed)
+                .accessibilityLabel(item.publicationUnconfirmed ? "Website status unconfirmed" : "Private")
+                .accessibilityIdentifier("Journal blog item publication lock")
+        }
     }
 
-    private var photoMetadataPill: some View {
-        metadataPillContent
-            .background(Color.gray.opacity(0.28), in: .rect(cornerRadius: 12))
-            .modifier(MetadataPillAccessibility(label: metadataAccessibilityLabel))
-            .alignmentGuide(.blogItemMetadataCenter) { dimensions in
-                dimensions[VerticalAlignment.center]
+    private var metadataRow: some View {
+        HStack(spacing: 6) {
+            Group {
+                if item.photos.isEmpty {
+                    metadataPillContent
+                        .foregroundStyle(.secondary)
+                        .background(.regularMaterial.opacity(0.75), in: .rect(cornerRadius: 12))
+                } else {
+                    metadataPillContent
+                        .background(Color.gray.opacity(0.28), in: .rect(cornerRadius: 12))
+                }
             }
+            .modifier(MetadataPillAccessibility(label: metadataAccessibilityLabel))
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                metadataPillHeight = $0
+            }
+            publicationLock
+        }
+        .padding(.trailing, onAdd == nil ? 0 : 36)
+        .alignmentGuide(.blogItemMetadataCenter) { dimensions in
+            dimensions[VerticalAlignment.center]
+        }
     }
 
     private var metadataPillContent: some View {
@@ -899,7 +918,9 @@ struct BlogItemCard: View {
         let weatherSummary = weatherComponents.isEmpty
             ? ""
             : ", \(weatherComponents.joined(separator: ", "))"
-        return "BlogItem by \(item.author), \(item.metadataDateTimeText()), \(item.blogText), \(item.location)\(weatherSummary)"
+        let summary = "BlogItem by \(item.author), \(item.metadataDateTimeText()), \(item.blogText), \(item.location)\(weatherSummary)"
+        if item.isPublished { return summary }
+        return summary + (item.publicationUnconfirmed ? ", Website status unconfirmed" : ", Private")
     }
 
     private var photoSyncAccessibilityValue: String {

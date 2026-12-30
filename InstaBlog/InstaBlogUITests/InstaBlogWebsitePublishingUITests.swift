@@ -2,6 +2,23 @@ import XCTest
 
 final class InstaBlogWebsitePublishingUITests: InstaBlogUITestCase {
     @MainActor
+    func testNewPhotoPostCanChooseWebPublicationBeforeSaving() throws {
+        let app = makeApp()
+        app.launchArguments += ["-ui-testing-seed-photo-post-draft", "-ui-testing-open-compose"]
+        app.launch()
+
+        let control = app.switches["Publish to web"]
+        XCTAssertTrue(app.textViews["BlogItem blog text"].waitForExistence(timeout: uiLoadTimeout))
+        for _ in 0..<3 where !control.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(control.isHittable)
+        XCTAssertEqual(control.value as? String, "0")
+        control.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
+        XCTAssertEqual(control.value as? String, "1")
+    }
+
+    @MainActor
     func testSaveUpdatesWebsiteTitleBeforeAnyPost() async throws {
         guard let server = ProcessInfo.processInfo.environment["INSTABLOG_WEBSITE_TEST_SERVER"] else {
             throw XCTSkip("Local publishing integration server is not configured.")
@@ -106,10 +123,9 @@ final class InstaBlogWebsitePublishingUITests: InstaBlogUITestCase {
         if let title {
             let field = app.textFields["Website blog title"]
             field.tap()
-            field.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5)).tap()
-            let previous = field.value as? String ?? ""
-            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: previous.count))
+            field.typeKey("a", modifierFlags: .command)
             field.typeText(title)
+            XCTAssertEqual(field.value as? String, title)
         }
         let address = app.textFields["Website server address"]
         XCTAssertTrue(address.waitForExistence(timeout: uiLoadTimeout))

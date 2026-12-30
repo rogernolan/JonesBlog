@@ -4,6 +4,17 @@ import Testing
 
 @MainActor
 struct JournalEditorDraftStoreTests {
+    @Test func newDraftRemembersPublicationChoiceAndOlderDraftStaysPrivate() throws {
+        var draft = makeDraft(isNewItem: true, sourceID: UUID())
+        draft.publishOnCreate = true
+        let data = try JSONEncoder().encode(draft)
+        #expect(try JSONDecoder().decode(JournalEditorDraft.self, from: data).publishOnCreate)
+        var legacy = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        legacy.removeValue(forKey: "publishOnCreate")
+        let decoded = try JSONDecoder().decode(JournalEditorDraft.self, from: JSONSerialization.data(withJSONObject: legacy))
+        #expect(!decoded.publishOnCreate)
+    }
+
     @Test func mapDraftRoundTripsAndLegacyDraftDefaultsOff() throws {
         var draft = makeDraft(blogText: "")
         draft.showMap = true

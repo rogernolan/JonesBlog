@@ -25,7 +25,7 @@ struct PhotoPostCaptureFlow: View {
     var startMode: PhotoPostCaptureStartMode = .camera
     let onSave: () -> Void
     let trips: [TripDisplay]
-    let onEntrySaved: (JournalTripPlacement) -> Void
+    let onEntrySaved: (BlogItem.ID, JournalTripPlacement, Bool) async -> Void
 
     @Environment(\.dismiss) private var dismiss
     @StateObject private var camera = CameraCaptureModel()
@@ -43,7 +43,7 @@ struct PhotoPostCaptureFlow: View {
         startMode: PhotoPostCaptureStartMode = .camera,
         onSave: @escaping () -> Void,
         trips: [TripDisplay] = [],
-        onEntrySaved: @escaping (JournalTripPlacement) -> Void = { _ in }
+        onEntrySaved: @escaping (BlogItem.ID, JournalTripPlacement, Bool) async -> Void
     ) {
         self.journalService = journalService
         self.startMode = startMode
@@ -266,7 +266,7 @@ struct PhotoPostCaptureFlow: View {
         )
         Task {
             do {
-                _ = try await Self.persistNewPost(
+                let id = try await Self.persistNewPost(
                     using: journalService,
                     blogText: request.blogText,
                     createdAt: createdAt,
@@ -278,16 +278,18 @@ struct PhotoPostCaptureFlow: View {
                     location: request.location,
                     onSave: onSave
                 )
-                onEntrySaved(
+                AppTelemetry.record("Photo post save completed", category: "photo.post")
+                dismiss()
+                await onEntrySaved(
+                    id,
                     JournalTripPlacement.resolve(
                         date: createdAt,
                         timeZoneIdentifier: timeZoneIdentifier,
                         photos: addedPhotos,
                         in: trips
-                    )
+                    ),
+                    request.publishOnCreate
                 )
-                AppTelemetry.record("Photo post save completed", category: "photo.post")
-                dismiss()
             } catch {
                 isSaving = false
                 errorMessage = "The new BlogItem could not be saved."

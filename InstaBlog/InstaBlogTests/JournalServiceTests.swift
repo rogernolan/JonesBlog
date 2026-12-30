@@ -6,6 +6,29 @@ import Testing
 
 @Suite("Database-backed journal", .serialized)
 struct JournalServiceTests {
+    @MainActor @Test(arguments: [false, true])
+    func newEntryStaysSavedWhenWebsiteIsUnavailable(publishToWeb: Bool) async throws {
+        let fixture = try JournalFixture()
+        let id = try fixture.service.createBlogItem(blogText: "New entry", date: fixture.now, timeZoneIdentifier: "UTC")
+        let notices = JournalActionErrorState()
+        var publishAttempts = 0
+        var refreshes = 0
+        await notices.reportSavedEntry(placement: .unassigned, publishToWeb: publishToWeb) {
+            publishAttempts += 1
+            throw URLError(.notConnectedToInternet)
+        } reload: {
+            refreshes += 1
+        }
+
+        let entries = try await fixture.database.read { db in try BlogItem.all.fetchAll(db) }
+        let saved = entries.filter { $0.blogText == "New entry" }
+        #expect(saved.map(\.id) == [id])
+        #expect(saved.first?.isPublished == false)
+        #expect(publishAttempts == (publishToWeb ? 1 : 0))
+        #expect(refreshes == (publishToWeb ? 1 : 0))
+        #expect(notices.modal?.title == (publishToWeb ? "Entry Saved" : nil))
+    }
+
     @MainActor @Test func photoSaveRequestsMediaSyncWithoutAnOpenTrip() async throws {
         let fixture = try JournalFixture()
         #expect(try fixture.service.loadCurrentTrip() == nil)
