@@ -649,7 +649,7 @@ struct IPadShell: View {
             sortOrder: presentationMode == .allEntries
                 ? .constant(.newestFirst)
                 : sortBinding(for: trip),
-            scrollTrigger: $journalScrollTrigger,
+            scrollTrigger: presentationMode == .allEntries ? journalScrollTrigger : nil,
             draftStore: draftStore
         )
     }

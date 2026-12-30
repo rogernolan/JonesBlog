@@ -86,16 +86,22 @@ struct JournalView: View {
     let draftStore: JournalEditorDraftStore?
     @Binding var path: [JournalDestination]
     @Binding var sortOrder: JournalSortOrder
-    @Binding var scrollTrigger: UUID
+    let scrollTrigger: UUID?
 
     @Environment(\.dismiss) private var dismiss
     @State private var scrollOffset = CGFloat.zero
-    @State private var hasScrolledInitialPosition = false
+    @State private var scrollPosition = ScrollPosition()
     @State private var addedItemDestination: JournalDestination?
     @State private var displayedTripStorage: TripDisplay
 
     private var displayedTrip: TripDisplay {
         displayedTripStorage
+    }
+
+    private var readingEdge: Edge {
+        let isClosedTrip = presentationMode == .trip && !trip.isUnassigned && !trip.isCurrent
+        let openingOrder: JournalSortOrder = isClosedTrip ? .oldestFirst : .newestFirst
+        return sortOrder == openingOrder ? .top : .bottom
     }
 
     private var isInlineEditingEnabled: Bool {
@@ -130,7 +136,7 @@ struct JournalView: View {
         onTripSubdetailVisibilityChange: @escaping (Bool) -> Void = { _ in },
         onEndTrip: @escaping () -> Void = {},
         sortOrder: Binding<JournalSortOrder> = .constant(.newestFirst),
-        scrollTrigger: Binding<UUID> = .constant(UUID()),
+        scrollTrigger: UUID? = nil,
         draftStore: JournalEditorDraftStore? = nil
     ) {
         self.trip = trip
@@ -159,7 +165,7 @@ struct JournalView: View {
         self.draftStore = draftStore
         _path = path
         _sortOrder = sortOrder
-        _scrollTrigger = scrollTrigger
+        self.scrollTrigger = scrollTrigger
         _displayedTripStorage = State(
             initialValue: TripDisplay.re_sorted(trip, newestFirst: sortOrder.wrappedValue == .newestFirst)
         )
@@ -172,9 +178,11 @@ struct JournalView: View {
         }
             .onChange(of: sortOrder) { _, newValue in
                 displayedTripStorage = TripDisplay.re_sorted(trip, newestFirst: newValue == .newestFirst)
+                scrollPosition.scrollTo(edge: readingEdge)
             }
-            .onChange(of: trip) { _, newTrip in
+            .onChange(of: trip) { oldTrip, newTrip in
                 displayedTripStorage = TripDisplay.re_sorted(newTrip, newestFirst: sortOrder == .newestFirst)
+                if oldTrip.id != newTrip.id { scrollPosition.scrollTo(edge: readingEdge) }
             }
     }
 
@@ -193,116 +201,108 @@ struct JournalView: View {
     }
 
     private var content: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                if isLoading && displayedTrip.days.isEmpty {
-                    ProgressView("Loading journal…")
-                        .containerRelativeFrame(.vertical)
-                } else if isLoadingUnassigned && displayedTrip.isUnassigned && displayedTrip.days.isEmpty {
-                    ProgressView("Loading unassigned entries…")
-                        .containerRelativeFrame(.vertical)
-                } else if displayedTrip.isUnassigned && displayedTrip.days.isEmpty {
-                    ContentUnavailableView(
-                        "No Unassigned Entries",
-                        systemImage: "tray",
-                        description: Text("All entries belong to a trip.")
-                    )
+        ScrollView {
+            if isLoading && displayedTrip.days.isEmpty {
+                ProgressView("Loading journal…")
                     .containerRelativeFrame(.vertical)
-                } else if displayedTrip.days.isEmpty {
-                    EmptyBlogPlaceholderView(
-                        title: "No entries",
-                        message: "You will see a list of your blog entries here",
-                        actionTitle: "New Entry",
-                        onAction: onNewEntry
-                    )
+            } else if isLoadingUnassigned && displayedTrip.isUnassigned && displayedTrip.days.isEmpty {
+                ProgressView("Loading unassigned entries…")
                     .containerRelativeFrame(.vertical)
-                } else {
-                    LazyVStack(alignment: .leading, spacing: 34) {
-                        ForEach(Array(displayedTrip.days.enumerated()), id: \.element.id) { index, day in
-                            let sourceTrip = presentationMode == .allEntries
-                                ? TripDisplay.tripContaining(localDay: day.localDay, in: trips)
-                                : displayedTrip
-                            let progress = sourceTrip.flatMap { trip in
-                                JournalDayProgress(
-                                    startLocalDay: trip.startLocalDay,
-                                    dayLocalDay: day.localDay,
-                                    endLocalDay: trip.endLocalDay ?? JournalDayProgress.localDay(from: Date())
-                                )
-                            }
-                            DayPostSection(
-                                dayPost: day,
-                                dayNumber: progress?.dayNumber,
-                                totalDays: progress?.totalDays,
-                                showsNewestFirst: false,
-                                showsActions: presentationMode == .trip && !displayedTrip.isUnassigned,
-                                blogItemDestination: embedsNavigationStack ? nil : { item in
-                                    AnyView(destinationView(.blogItem(item)))
-                                },
-                                onAddBlogItem: displayedTrip.isUnassigned ? nil : { item in
-                                    addedItemDestination = onAddBlogItem(item)
-                                },
-                                inlineEditingEnabled: isInlineEditingEnabled,
-                                onUpdate: onUpdate,
-                                onUpdateText: onUpdateText,
-                                onDelete: onDelete,
-                                onRecover: onRecover
-                            )
-                            .id(day.id)
-                            if index < displayedTrip.days.count - 1 { Divider() }
-                        }
-                    }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 16)
-                    .scrollTargetLayout()
-                }
-            }
-            .refreshable { await onRefresh() }
-            .scrollDismissesKeyboard(.immediately)
-            .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                max(0, geometry.contentOffset.y + geometry.contentInsets.top)
-            } action: { _, newOffset in
-                scrollOffset = newOffset
-            }
-            // A day can contain enough entries to be taller than the viewport. The
-            // default 50% threshold then reports no visible target while the reader
-            // is still inside that day, which incorrectly resets the title to Journal.
-            .onScrollTargetVisibilityChange(idType: DayPostDisplay.ID.self, threshold: 0.01) { visibleDayIDs in
-                guard let topmostVisibleDayID = visibleDayIDs.first else { return }
-                firstVisibleDayID = topmostVisibleDayID
-            }
-            .safeAreaInset(edge: .top) { tripHeader.padding(.horizontal, 18) }
-            .background(Color(uiColor: .systemGroupedBackground))
-            .navigationTitle("")
-            .toolbar(.hidden, for: .navigationBar)
-            .navigationDestination(
-                isPresented: Binding(
-                    get: { addedItemDestination != nil },
-                    set: { if !$0 { addedItemDestination = nil } }
+            } else if displayedTrip.isUnassigned && displayedTrip.days.isEmpty {
+                ContentUnavailableView(
+                    "No Unassigned Entries",
+                    systemImage: "tray",
+                    description: Text("All entries belong to a trip.")
                 )
-            ) {
-                if let addedItemDestination {
-                    destinationView(addedItemDestination)
-                }
-            }
-            .onAppear {
-                if !embedsNavigationStack {
-                    onTripSubdetailVisibilityChange(false)
-                }
-                if sortOrder == .oldestFirst, !hasScrolledInitialPosition, !displayedTrip.days.isEmpty {
-                    hasScrolledInitialPosition = true
-                    proxy.scrollTo(displayedTrip.days.last?.id, anchor: .bottom)
-                }
-            }
-            .onChange(of: scrollTrigger) { _, _ in
-                guard !displayedTrip.days.isEmpty else { return }
-                withAnimation {
-                    if sortOrder == .newestFirst {
-                        proxy.scrollTo(displayedTrip.days.first?.id, anchor: .top)
-                    } else {
-                        proxy.scrollTo(displayedTrip.days.last?.id, anchor: .bottom)
+                .containerRelativeFrame(.vertical)
+            } else if displayedTrip.days.isEmpty {
+                EmptyBlogPlaceholderView(
+                    title: "No entries",
+                    message: "You will see a list of your blog entries here",
+                    actionTitle: "New Entry",
+                    onAction: onNewEntry
+                )
+                .containerRelativeFrame(.vertical)
+            } else {
+                LazyVStack(alignment: .leading, spacing: 34) {
+                    ForEach(Array(displayedTrip.days.enumerated()), id: \.element.id) { index, day in
+                        let sourceTrip = presentationMode == .allEntries
+                            ? TripDisplay.tripContaining(localDay: day.localDay, in: trips)
+                            : displayedTrip
+                        let progress = sourceTrip.flatMap { trip in
+                            JournalDayProgress(
+                                startLocalDay: trip.startLocalDay,
+                                dayLocalDay: day.localDay,
+                                endLocalDay: trip.endLocalDay ?? JournalDayProgress.localDay(from: Date())
+                            )
+                        }
+                        DayPostSection(
+                            dayPost: day,
+                            dayNumber: progress?.dayNumber,
+                            totalDays: progress?.totalDays,
+                            showsNewestFirst: false,
+                            showsActions: presentationMode == .trip && !displayedTrip.isUnassigned,
+                            blogItemDestination: embedsNavigationStack ? nil : { item in
+                                AnyView(destinationView(.blogItem(item)))
+                            },
+                            onAddBlogItem: displayedTrip.isUnassigned ? nil : { item in
+                                addedItemDestination = onAddBlogItem(item)
+                            },
+                            inlineEditingEnabled: isInlineEditingEnabled,
+                            onUpdate: onUpdate,
+                            onUpdateText: onUpdateText,
+                            onDelete: onDelete,
+                            onRecover: onRecover
+                        )
+                        .id(day.id)
+                        if index < displayedTrip.days.count - 1 { Divider() }
                     }
                 }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 16)
+                .scrollTargetLayout()
             }
+        }
+        .refreshable { await onRefresh() }
+        .scrollDismissesKeyboard(.immediately)
+        .onScrollGeometryChange(for: CGFloat.self) { geometry in
+            max(0, geometry.contentOffset.y + geometry.contentInsets.top)
+        } action: { _, newOffset in
+            scrollOffset = newOffset
+        }
+        // A day can contain enough entries to be taller than the viewport. The
+        // default 50% threshold then reports no visible target while the reader
+        // is still inside that day, which incorrectly resets the title to Journal.
+        .onScrollTargetVisibilityChange(idType: DayPostDisplay.ID.self, threshold: 0.01) { visibleDayIDs in
+            guard let topmostVisibleDayID = visibleDayIDs.first else { return }
+            firstVisibleDayID = topmostVisibleDayID
+        }
+        .safeAreaInset(edge: .top) { tripHeader.padding(.horizontal, 18) }
+        .background(Color(uiColor: .systemGroupedBackground))
+        .navigationTitle("")
+        .toolbar(.hidden, for: .navigationBar)
+        .navigationDestination(
+            isPresented: Binding(
+                get: { addedItemDestination != nil },
+                set: { if !$0 { addedItemDestination = nil } }
+            )
+        ) {
+            if let addedItemDestination {
+                destinationView(addedItemDestination)
+            }
+        }
+        .onAppear {
+            if !embedsNavigationStack {
+                onTripSubdetailVisibilityChange(false)
+            }
+        }
+        .scrollPosition($scrollPosition)
+        .defaultScrollAnchor(readingEdge == .top ? .top : .bottom, for: .initialOffset)
+        .onChange(of: displayedTrip.days.isEmpty) { _, isEmpty in
+            if !isEmpty { scrollPosition.scrollTo(edge: readingEdge) }
+        }
+        .onChange(of: scrollTrigger) {
+            withAnimation { scrollPosition.scrollTo(edge: readingEdge) }
         }
     }
 

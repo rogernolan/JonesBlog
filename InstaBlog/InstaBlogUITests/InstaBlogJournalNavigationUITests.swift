@@ -186,6 +186,54 @@ final class InstaBlogJournalNavigationUITests: InstaBlogUITestCase {
     }
 
     @MainActor
+    func testClosedTripShowsOldestEntryOnOpenAndAfterEachSortChange() {
+        let app = makeApp()
+        app.launchArguments.append("-ui-testing-historical-trip")
+        app.launch()
+        openSeededTripJournal(in: app)
+
+        let oldest = journalCard(containing: "The first train south", in: app)
+        let visible = NSPredicate(format: "hittable == true")
+        XCTAssertTrue(waitForPredicate(visible, on: oldest))
+        for order in ["Newest first", "Oldest first"] {
+            app.buttons["Trip actions"].tap()
+            app.buttons[order].tap()
+            XCTAssertTrue(waitForPredicate(visible, on: oldest), order)
+        }
+    }
+
+    @MainActor
+    func testReturningToJournalAndReselectingItShowsNewestEntry() {
+        let app = makeApp()
+        app.launchArguments.append("-ui-testing-journal-scroll-regression")
+        app.launch()
+
+        let newest = journalCard(containing: "Journal scroll regression entry 23", in: app)
+        let visible = NSPredicate(format: "hittable == true")
+        XCTAssertTrue(waitForPredicate(visible, on: newest))
+        for switchAway in [true, false] {
+            app.swipeUp(velocity: .fast)
+            XCTAssertTrue(waitForPredicate(NSPredicate(format: "hittable == false"), on: newest))
+            if switchAway {
+                selectSection("Trips", in: app)
+                XCTAssertTrue(waitForPredicate(visible, on: app.buttons["Create trip"]))
+            }
+            selectSection("Journal", in: app)
+            XCTAssertTrue(waitForPredicate(visible, on: newest))
+        }
+    }
+
+    @MainActor
+    private func selectSection(_ title: String, in app: XCUIApplication) {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            app.buttons["Show menu"].tap()
+        }
+        let section = app.buttons[title]
+        XCTAssertTrue(waitForPredicate(NSPredicate(format: "hittable == true"), on: section))
+        section.tap()
+    }
+
+    @MainActor
     func testJournalCanBeManuallyScrolledBackToNewestEntry() throws {
         let app = makeApp()
         app.launchArguments.append("-ui-testing-journal-scroll-regression")

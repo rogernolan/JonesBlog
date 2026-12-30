@@ -389,9 +389,7 @@ struct IPhoneShell: View {
                     return
                 }
                 if newTab == .journal {
-                    if selectedTab == .journal {
-                        journalScrollTrigger = UUID()
-                    }
+                    journalScrollTrigger = UUID()
                     journalPath = []
                 } else if newTab == .trips {
                     onLoadAllTrips()
@@ -602,7 +600,7 @@ struct IPhoneShell: View {
             sortOrder: presentationMode == .allEntries
                 ? .constant(.newestFirst)
                 : sortBinding(for: trip),
-            scrollTrigger: $journalScrollTrigger,
+            scrollTrigger: presentationMode == .allEntries ? journalScrollTrigger : nil,
             draftStore: draftStore
         )
     }
