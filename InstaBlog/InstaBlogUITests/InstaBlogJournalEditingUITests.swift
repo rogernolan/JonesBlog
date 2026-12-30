@@ -569,6 +569,7 @@ final class InstaBlogJournalEditingUITests: InstaBlogUITestCase {
         let photo = descendant(withAccessibilityIdentifier: "Journal blog item photo", in: card)
         let text = descendant(withAccessibilityIdentifier: "Journal blog item text", in: card)
         let metadataPill = descendant(withAccessibilityIdentifier: "Journal blog item metadata pill", in: card)
+        let lock = descendant(withAccessibilityIdentifier: "Journal blog item publication lock", in: card)
         let uploadStatusPill = descendant(
             withAccessibilityIdentifier: "Journal blog item upload status pill",
             in: card
@@ -590,6 +591,10 @@ final class InstaBlogJournalEditingUITests: InstaBlogUITestCase {
         XCTAssertTrue(addButton.exists)
 
         XCTAssertGreaterThanOrEqual(metadataPill.frame.minY, photo.frame.maxY)
+        XCTAssertTrue(lock.exists)
+        XCTAssertGreaterThan(lock.frame.minX, metadataPill.frame.maxX)
+        XCTAssertEqual(lock.frame.midY, metadataPill.frame.midY, accuracy: 2)
+        XCTAssertEqual(lock.frame.height, metadataPill.frame.height * 0.64, accuracy: 1)
         XCTAssertTrue(photo.frame.contains(uploadStatusPill.frame))
         XCTAssertGreaterThanOrEqual(text.frame.minY, photo.frame.maxY)
         XCTAssertGreaterThanOrEqual(location.frame.minY, text.frame.maxY)

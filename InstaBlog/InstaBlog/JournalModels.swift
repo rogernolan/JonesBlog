@@ -619,6 +619,7 @@ nonisolated struct BlogItemUpdateRequest: Equatable, Sendable {
     var altitude: Double?
     var showElevation: Bool
     var showMap: Bool
+    var publishOnCreate: Bool
     var temperatureCelsius: Double?
     var weatherCondition: String?
     var photos: [BlogItemPhotoUpdate]
@@ -633,6 +634,7 @@ nonisolated struct BlogItemUpdateRequest: Equatable, Sendable {
         altitude: Double? = nil,
         showElevation: Bool = false,
         showMap: Bool = false,
+        publishOnCreate: Bool = false,
         temperatureCelsius: Double? = nil,
         weatherCondition: String? = nil,
         photos: [BlogItemPhotoUpdate]
@@ -646,6 +648,7 @@ nonisolated struct BlogItemUpdateRequest: Equatable, Sendable {
         self.altitude = altitude
         self.showElevation = showElevation
         self.showMap = showMap
+        self.publishOnCreate = publishOnCreate
         self.temperatureCelsius = temperatureCelsius
         self.weatherCondition = weatherCondition
         self.photos = photos

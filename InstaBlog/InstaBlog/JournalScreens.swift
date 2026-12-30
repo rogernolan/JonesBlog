@@ -534,6 +534,7 @@ struct BlogItemDetailView: View {
     @State private var altitudeText: String
     @State private var showElevation: Bool
     @State private var showMap: Bool
+    @State private var publishOnCreate = false
     @State private var temperature: Double
     @State private var temperatureText: String
     @State private var condition: String
@@ -756,7 +757,9 @@ struct BlogItemDetailView: View {
                 .id("BlogItem blog text")
 
                 Section("Details") {
-                    if !isNewItem, let publicationJournal {
+                    if isNewItem {
+                        Toggle("Publish to web", isOn: $publishOnCreate)
+                    } else if let publicationJournal {
                         Toggle("Publish to web", isOn: Binding(
                             get: { confirmedPublication ?? originalItem.isPublished },
                             set: { changePublication($0 ? .publish : .withdraw, using: publicationJournal) }
@@ -1572,6 +1575,7 @@ struct BlogItemDetailView: View {
     }
 
     private var hasUnsavedChanges: Bool {
+        if isNewItem && publishOnCreate { return true }
         if showMap != originalItem.showMap { return true }
         return Self.hasUnsavedChanges(
             isNewItem: isNewItem,
@@ -1772,6 +1776,7 @@ struct BlogItemDetailView: View {
             altitude: parsedAltitude,
             showElevation: showElevation,
             showMap: showMap && hasMapLocations,
+            publishOnCreate: publishOnCreate,
             temperatureCelsius: TemperatureText.isMissing(temperatureText) ? nil : temperature,
             weatherCondition: condition.isEmpty ? nil : condition,
             photos: photoUpdates
@@ -1884,6 +1889,7 @@ struct BlogItemDetailView: View {
             altitude: altitude,
             showElevation: showElevation,
             showMap: showMap,
+            publishOnCreate: publishOnCreate,
             temperature: temperature,
             temperatureText: temperatureText,
             condition: condition,
@@ -1901,6 +1907,7 @@ struct BlogItemDetailView: View {
         latitude = draft.latitude
         longitude = draft.longitude
         showMap = draft.showMap
+        publishOnCreate = isNewItem && draft.publishOnCreate
         if draft.hasElevationFields {
             altitude = draft.altitude.map(AltitudeValue.normalized)
             altitudeText = draft.altitude.map {

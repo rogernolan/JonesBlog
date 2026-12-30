@@ -152,21 +152,25 @@ final class JournalActionErrorState {
         modal = notice
     }
 
-    func reportEntryPlacement(
-        date: Date,
-        timeZoneIdentifier: String?,
-        photos: [BlogItemPhotoAssetDraft],
-        in trips: [TripDisplay]
-    ) {
-        let placement = JournalTripPlacement.resolve(
-            date: date,
-            timeZoneIdentifier: timeZoneIdentifier,
-            photos: photos,
-            in: trips
-        )
+    func reportSavedEntry(
+        placement: JournalTripPlacement,
+        publishToWeb: Bool,
+        publish: () async throws -> Void,
+        reload: () -> Void
+    ) async {
         if let notice = JournalNotice.entrySaved(placement: placement) {
             presentToast(notice)
         }
+        guard publishToWeb else { return }
+        do {
+            try await publish()
+        } catch {
+            reportFailure(error, context: "publishing a new entry", as: .modal(JournalNotice(
+                title: "Entry Saved",
+                message: "Website publication could not be confirmed. \(error.localizedDescription)"
+            )))
+        }
+        reload()
     }
 
     func reportFailure(

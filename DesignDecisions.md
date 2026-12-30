@@ -131,7 +131,7 @@ On connectivity, the arrival workflow explicitly synchronizes the separate Cloud
 
 ### Per-entry website publication (#97, #487)
 
-Journal entries default to private. The detail switch publishes or withdraws the saved entry immediately. A private entry shows a lock. Saving or deleting a published entry updates the website and RSS feed. The journal records confirmed website state and unresolved requests through SQLiteData and CloudKit. A failed withdrawal keeps the entry available for retry.
+Journal entries default to private. Selecting “Publish to web” while creating an entry requests publication after the entry is saved locally. The detail switch publishes or withdraws the saved entry immediately. A private entry shows a lock. Saving or deleting a published entry updates the website and RSS feed. The journal records confirmed website state and unresolved requests through SQLiteData and CloudKit. A failed withdrawal keeps the entry available for retry.
 
 Only the selected entry and its own location and photos are rendered for publication. A stable fingerprint allows unchanged uploads and lost responses to be reconciled. Edits require the entry to remain public on the server, so a stale edit cannot recreate a withdrawn entry.
 

@@ -429,13 +429,16 @@ struct IPhoneShell: View {
             startMode: startMode,
             onSave: onReloadTrips,
             trips: trips,
-            onEntrySaved: presentEntryPlacementToast
+            onEntrySaved: reportSavedEntry
         )
     }
 
-    private func presentEntryPlacementToast(_ placement: JournalTripPlacement) {
-        if let notice = JournalNotice.entrySaved(placement: placement) {
-            actionErrors.presentToast(notice)
+    private func reportSavedEntry(_ id: BlogItem.ID, placement: JournalTripPlacement, publishToWeb: Bool) async {
+        guard let journalService else { return }
+        await actionErrors.reportSavedEntry(placement: placement, publishToWeb: publishToWeb) {
+            _ = try await journalService.changePublication(id: id, action: .publish)
+        } reload: {
+            onReloadTrips()
         }
     }
 
@@ -644,7 +647,7 @@ struct IPhoneShell: View {
         }
         Task {
             do {
-                _ = try await JournalMutationRunner.run {
+                let id = try await JournalMutationRunner.run {
                     try journalService.createBlogItem(
                         blogText: request.blogText,
                         date: request.date,
@@ -657,13 +660,14 @@ struct IPhoneShell: View {
                         locationName: request.location
                     )
                 }
-                actionErrors.reportEntryPlacement(
+                let placement = JournalTripPlacement.resolve(
                     date: request.date,
                     timeZoneIdentifier: timeZoneIdentifier,
                     photos: photos,
                     in: trips
                 )
                 onReloadTrips()
+                await reportSavedEntry(id, placement: placement, publishToWeb: request.publishOnCreate)
             } catch {
                 actionErrors.reportMutationFailure(error, action: .createEntry)
             }
