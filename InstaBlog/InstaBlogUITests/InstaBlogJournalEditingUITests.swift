@@ -638,37 +638,15 @@ final class InstaBlogJournalEditingUITests: InstaBlogUITestCase {
         let firstPhoto = descendant(withAccessibilityIdentifier: "Journal blog item photo", in: card)
         XCTAssertTrue(firstPhoto.waitForExistence(timeout: uiLoadTimeout))
         firstPhoto.tap()
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            let inlineEditor = app.textViews["Journal blog item text editor"]
-            if inlineEditor.waitForExistence(timeout: 3) {
-                XCTAssertEqual(inlineEditor.value as? String, captionText)
-                app.buttons["Commit edits"].tap()
-            } else {
-                let detailCaption = app.textViews["BlogItem blog text"]
-                XCTAssertTrue(detailCaption.waitForExistence(timeout: uiLoadTimeout))
-                XCTAssertEqual(detailCaption.value as? String, captionText)
-                app.buttons["Cancel"].tap()
-            }
-        } else {
-            let firstDetailCaption = app.textViews["BlogItem blog text"]
-            XCTAssertTrue(firstDetailCaption.waitForExistence(timeout: uiLoadTimeout))
-            XCTAssertEqual(firstDetailCaption.value as? String, captionText)
-            app.buttons["Cancel"].tap()
-        }
+        assertDetailShows(caption: captionText, in: app)
+        app.buttons["Cancel"].tap()
 
         card = journalCard(containing: captionText, in: app)
         let text = descendant(withAccessibilityIdentifier: "Journal blog item text", in: card)
         revealByScrolling(text, in: app)
         text.tap()
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            let inlineEditor = app.textViews["Journal blog item text editor"]
-            XCTAssertTrue(inlineEditor.waitForExistence(timeout: uiLoadTimeout))
-            XCTAssertTrue(inlineEditor.value as? String == captionText)
-            app.buttons["Commit edits"].tap()
-        } else {
-            assertDetailShows(caption: captionText, in: app)
-            app.buttons["Cancel"].tap()
-        }
+        assertDetailShows(caption: captionText, in: app)
+        app.buttons["Cancel"].tap()
 
         card = journalCard(containing: captionText, in: app)
         let initialCardCount = app.descendants(matching: .any)
@@ -1045,15 +1023,7 @@ final class InstaBlogJournalEditingUITests: InstaBlogUITestCase {
         let card = journalCard(containing: "Flamingos gathering in the late light.", in: app)
         XCTAssertTrue(card.waitForExistence(timeout: uiLoadTimeout))
 
-        let text = descendant(withAccessibilityIdentifier: "Journal blog item text", in: card)
-        XCTAssertTrue(text.waitForExistence(timeout: uiLoadTimeout))
-        text.tap()
-
-        let editor = app.textViews["Journal blog item text editor"]
-        XCTAssertTrue(editor.waitForExistence(timeout: uiLoadTimeout))
-        editor.tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: uiLoadTimeout))
-
+        let editor = beginInlineEditing(in: card, app: app)
         editor.typeText("\n")
 
         XCTAssertTrue(
@@ -1084,14 +1054,7 @@ final class InstaBlogJournalEditingUITests: InstaBlogUITestCase {
         let card = journalCard(containing: "Flamingos gathering in the late light.", in: app)
         XCTAssertTrue(card.waitForExistence(timeout: uiLoadTimeout))
 
-        let text = descendant(withAccessibilityIdentifier: "Journal blog item text", in: card)
-        XCTAssertTrue(text.waitForExistence(timeout: uiLoadTimeout))
-        text.tap()
-
-        let editor = app.textViews["Journal blog item text editor"]
-        XCTAssertTrue(editor.waitForExistence(timeout: uiLoadTimeout))
-        editor.tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: uiLoadTimeout))
+        let editor = beginInlineEditing(in: card, app: app)
         editor.typeText(" committed on background.")
 
         XCUIDevice.shared.press(.home)
@@ -1141,15 +1104,24 @@ final class InstaBlogJournalEditingUITests: InstaBlogUITestCase {
     }
 
     @MainActor
-    private func beginInlineEditingAndClearText(in card: XCUIElement, app: XCUIApplication) {
+    private func beginInlineEditing(in card: XCUIElement, app: XCUIApplication) -> XCUIElement {
         let text = descendant(withAccessibilityIdentifier: "Journal blog item text", in: card)
-        XCTAssertTrue(text.waitForExistence(timeout: uiLoadTimeout))
-        text.tap()
+        revealByScrolling(text, in: app)
+        text.press(forDuration: 1)
+        let edit = app.buttons["Edit text"]
+        XCTAssertTrue(edit.waitForExistence(timeout: uiLoadTimeout))
+        edit.tap()
 
         let editor = app.textViews["Journal blog item text editor"]
         XCTAssertTrue(editor.waitForExistence(timeout: uiLoadTimeout))
         editor.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: uiLoadTimeout))
+        return editor
+    }
+
+    @MainActor
+    private func beginInlineEditingAndClearText(in card: XCUIElement, app: XCUIApplication) {
+        let editor = beginInlineEditing(in: card, app: app)
         editor.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5)).tap()
         editor.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 40))
         XCTAssertTrue(

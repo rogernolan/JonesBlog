@@ -500,6 +500,11 @@ struct BlogItemCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             cardLink
+                .contextMenu {
+                    if inlineEditingEnabled, !isEditingText, !item.blogText.isEmpty {
+                        Button("Edit text", systemImage: "pencil", action: beginInlineEditing)
+                    }
+                }
                 .overlay(
                     alignment: Alignment(
                         horizontal: .trailing,
@@ -659,11 +664,6 @@ struct BlogItemCard: View {
                     }
                     .padding(.trailing, showsDetailDisclosure ? 36 : 0)
                     .accessibilityIdentifier("Journal blog item text")
-                    .modifier(
-                        InlineTextEditTapModifier(enabled: inlineEditingEnabled) {
-                            beginInlineEditing()
-                        }
-                    )
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -913,22 +913,6 @@ struct BlogItemCard: View {
         return "Photo sync status: \(item.syncStatus.accessibilityDescription)"
     }
 
-}
-
-private struct InlineTextEditTapModifier: ViewModifier {
-    let enabled: Bool
-    let action: () -> Void
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if enabled {
-            content.highPriorityGesture(
-                TapGesture().onEnded { action() }
-            )
-        } else {
-            content
-        }
-    }
 }
 
 private enum InlineTextEditorMetrics {
