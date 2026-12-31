@@ -3,6 +3,29 @@ import UIKit
 
 final class InstaBlogJournalNavigationUITests: InstaBlogUITestCase {
     @MainActor
+    func testJournalSearchSubmitsAndClears() {
+        let app = makeApp()
+        app.launch()
+        let field = app.textFields["Search"]
+        XCTAssertTrue(field.waitForExistence(timeout: uiLoadTimeout))
+        field.tap()
+        field.typeText("no-such-journal-entry")
+        let newestDay = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "DAY 2 OF")).firstMatch
+        XCTAssertTrue(newestDay.exists)
+        field.typeText("\n")
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS[c] %@", "No Results"))
+            .firstMatch.waitForExistence(timeout: uiLoadTimeout))
+        app.buttons["Clear search"].tap()
+        XCTAssertTrue(newestDay.waitForExistence(timeout: uiLoadTimeout))
+
+        field.tap()
+        field.typeText("bouilla\n")
+        XCTAssertTrue(newestDay.waitForExistence(timeout: uiLoadTimeout))
+        app.swipeUp()
+        XCTAssertTrue(waitForPredicate(NSPredicate(format: "label == %@", "bouilla"), on: app.staticTexts["Journal trip title"]))
+    }
+
+    @MainActor
     func testJournalHeaderLeadingPositionMatchesDeviceLayout() throws {
         let app = makeApp()
         app.launch()

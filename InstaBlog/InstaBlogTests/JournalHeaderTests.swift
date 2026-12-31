@@ -64,6 +64,17 @@ struct JournalTitlePresentationTests {
     private let firstDayID = UUID()
     private let secondDayID = UUID()
 
+    @Test func submittedQueryReplacesTheTripTitleOnlyWhenScrolling() {
+        let search = JournalSearch("Café")
+        for (offset, expected) in [(CGFloat.zero, "Journal"), (60, "Café")] {
+            let presentation = JournalTitlePresentation(
+                scrollOffset: offset, firstVisibleDayID: firstDayID,
+                tripTitleByDayID: [firstDayID: "Provence"], mode: .allEntries, search: search
+            )
+            #expect(presentation.title == expected)
+        }
+    }
+
     @Test("At rest Journal remains the title")
     func zeroScrollShowsJournal() {
         let presentation = JournalTitlePresentation(

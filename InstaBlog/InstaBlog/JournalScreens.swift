@@ -44,18 +44,15 @@ struct JournalTitlePresentation: Equatable {
         scrollOffset: CGFloat,
         firstVisibleDayID: DayPostDisplay.ID?,
         tripTitleByDayID: [DayPostDisplay.ID: String],
-        mode: JournalPresentationMode
+        mode: JournalPresentationMode,
+        search: JournalSearch? = nil
     ) {
         let header = JournalHeaderPresentation(scrollOffset: scrollOffset)
-        guard mode == .allEntries,
-              header.sizeProgress == 1,
-              let firstVisibleDayID,
-              let tripTitle = tripTitleByDayID[firstVisibleDayID]
-        else {
+        guard mode == .allEntries, header.sizeProgress == 1 else {
             title = "Journal"
             return
         }
-        title = tripTitle
+        title = search?.query ?? firstVisibleDayID.flatMap { tripTitleByDayID[$0] } ?? "Journal"
     }
 }
 
@@ -93,12 +90,16 @@ struct JournalView: View {
     @State private var scrollPosition = ScrollPosition()
     @State private var addedItemDestination: JournalDestination?
     @State private var displayedTripStorage: TripDisplay
+    @State private var searchText = ""
+    @State private var submittedSearch: JournalSearch?
+    @FocusState private var searchFocused: Bool
 
     private var displayedTrip: TripDisplay {
         displayedTripStorage
     }
 
     private var readingEdge: Edge {
+        if submittedSearch != nil { return .top }
         let isClosedTrip = presentationMode == .trip && !trip.isUnassigned && !trip.isCurrent
         let openingOrder: JournalSortOrder = isClosedTrip ? .oldestFirst : .newestFirst
         return sortOrder == openingOrder ? .top : .bottom
@@ -176,12 +177,12 @@ struct JournalView: View {
             rootContent
                 .environment(\.journalViewportSize, proxy.size)
         }
-            .onChange(of: sortOrder) { _, newValue in
-                displayedTripStorage = TripDisplay.re_sorted(trip, newestFirst: newValue == .newestFirst)
+            .onChange(of: sortOrder) {
+                refreshDisplayedTrip()
                 scrollPosition.scrollTo(edge: trip.isCurrent ? .top : readingEdge)
             }
             .onChange(of: trip) { oldTrip, newTrip in
-                displayedTripStorage = TripDisplay.re_sorted(newTrip, newestFirst: sortOrder == .newestFirst)
+                refreshDisplayedTrip()
                 if oldTrip.id != newTrip.id { scrollPosition.scrollTo(edge: readingEdge) }
             }
     }
@@ -202,6 +203,9 @@ struct JournalView: View {
 
     private var content: some View {
         ScrollView {
+            if presentationMode == .allEntries {
+                searchField
+            }
             if isLoading && displayedTrip.days.isEmpty {
                 ProgressView("Loading journal…")
                     .containerRelativeFrame(.vertical)
@@ -215,6 +219,8 @@ struct JournalView: View {
                     description: Text("All entries belong to a trip.")
                 )
                 .containerRelativeFrame(.vertical)
+            } else if let submittedSearch, displayedTrip.days.isEmpty {
+                ContentUnavailableView.search(text: submittedSearch.query)
             } else if displayedTrip.days.isEmpty {
                 EmptyBlogPlaceholderView(
                     title: "No entries",
@@ -261,6 +267,7 @@ struct JournalView: View {
                 .padding(.horizontal, 18)
                 .padding(.vertical, 16)
                 .scrollTargetLayout()
+                .environment(\.journalSearch, submittedSearch)
             }
         }
         .refreshable { await onRefresh() }
@@ -304,6 +311,45 @@ struct JournalView: View {
         .onChange(of: scrollTrigger) {
             withAnimation { scrollPosition.scrollTo(edge: readingEdge) }
         }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField("Search", text: $searchText)
+                .focused($searchFocused)
+                .submitLabel(.search)
+                .onSubmit { submitSearch() }
+            if !searchText.isEmpty || submittedSearch != nil {
+                Button {
+                    searchText = ""
+                    submitSearch()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.leading, 12)
+        .frame(minHeight: 44)
+        .background(Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 12))
+        .padding(.horizontal, 18)
+    }
+
+    private func submitSearch() {
+        submittedSearch = JournalSearch(searchText)
+        searchFocused = false
+        refreshDisplayedTrip()
+        scrollPosition.scrollTo(edge: readingEdge)
+    }
+
+    private func refreshDisplayedTrip() {
+        displayedTripStorage = submittedSearch?.results(in: trip)
+            ?? TripDisplay.re_sorted(trip, newestFirst: sortOrder == .newestFirst)
     }
 
     @ViewBuilder
@@ -360,7 +406,8 @@ struct JournalView: View {
                     scrollOffset: scrollOffset,
                     firstVisibleDayID: firstVisibleDayID,
                     tripTitleByDayID: tripTitleByDayID,
-                    mode: presentationMode
+                    mode: presentationMode,
+                    search: submittedSearch
                 ).title
             let measuredTitleWidth = ceil(
                 (title as NSString).size(
