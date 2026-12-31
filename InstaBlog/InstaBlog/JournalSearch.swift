@@ -11,8 +11,8 @@ nonisolated struct JournalSearch: Equatable, Sendable {
 
     func results(in journal: TripDisplay) -> TripDisplay {
         // Resolve the normal day routes before filtering out intervening days.
-        var result = TripDisplay.re_sorted(journal, newestFirst: true)
-        result.days = result.days.filter { day in
+        var result = TripDisplay.re_sorted(journal, newestFirst: false)
+        result.days = result.days.reversed().filter { day in
             day.blogItems.contains { item in
                 firstMatch(in: item.blogText) != nil
                     || firstMatch(in: item.location) != nil

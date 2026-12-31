@@ -3,6 +3,27 @@ import UIKit
 
 final class InstaBlogJournalNavigationUITests: InstaBlogUITestCase {
     @MainActor
+    func testLongFloatingSearchTitleUsesAvailableJournalWidth() {
+        let app = makeApp()
+        app.launchArguments.append("-ui-testing-collapsed-journal-header")
+        app.launch()
+
+        let field = app.textFields["Search"]
+        XCTAssertTrue(field.waitForExistence(timeout: uiLoadTimeout))
+        field.tap()
+        let query = String(repeating: "A long journal search ", count: 8) + "today"
+        field.typeText(query + "\n")
+
+        let title = app.staticTexts["Journal trip title"]
+        XCTAssertTrue(waitForPredicate(NSPredicate(format: "label == %@", query), on: title))
+        let menu = app.buttons["Show menu"]
+        let leadingEdge = menu.exists ? menu.frame.maxX + 8 : app.frame.minX + 18
+        XCTAssertGreaterThanOrEqual(title.frame.minX, leadingEdge - 2)
+        let availableWidth = app.frame.maxX - 18 - leadingEdge
+        XCTAssertGreaterThanOrEqual(title.frame.width, availableWidth - 16)
+    }
+
+    @MainActor
     func testJournalSearchSubmitsAndClears() {
         let app = makeApp()
         app.launch()

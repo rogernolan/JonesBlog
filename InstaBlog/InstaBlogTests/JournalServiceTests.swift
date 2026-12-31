@@ -25,8 +25,8 @@ struct JournalServiceTests {
         let search = try #require(JournalSearch("  CAF  "))
         let days = search.results(in: oldestFirst).days
         #expect(days.map(\.localDay) == ["2027-01-15", "2026-12-31"])
-        #expect(days.map { $0.blogItems.map(\.id) } == [[companionID, newerID], [olderID]])
-        #expect(days.first?.blogItems.last?.photos.first?.caption == "Café terrace")
+        #expect(days.map { $0.blogItems.map(\.id) } == [[newerID, companionID], [olderID]])
+        #expect(days.first?.blogItems.first?.photos.first?.caption == "Café terrace")
         for term in ["waterf", "TERRACE", "central"] {
             let query = try #require(JournalSearch(term))
             #expect(query.results(in: journal).days.count == 1)

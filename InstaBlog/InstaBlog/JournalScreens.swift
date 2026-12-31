@@ -328,7 +328,7 @@ struct JournalView: View {
                     submitSearch()
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.orange)
                         .frame(minWidth: 44, minHeight: 44)
                 }
                 .accessibilityLabel("Clear search")
@@ -396,6 +396,7 @@ struct JournalView: View {
             let positionProgress = presentation.positionProgress
             let actionReservation: CGFloat = onOpenSidebar == nil ? 52 : 68
             let reservesLeadingAction = onOpenSidebar != nil || showsNavigationBackButton
+            let isFloatingSearchTitle = submittedSearch != nil && sizeProgress == 1
             let expandedWidth = max(
                 0,
                 proxy.size.width - (actionReservation * (reservesLeadingAction ? 2 : 1))
@@ -403,7 +404,7 @@ struct JournalView: View {
             let title = presentationMode == .trip
                 ? trip.title
                 : JournalTitlePresentation(
-                    scrollOffset: scrollOffset,
+                    scrollOffset: headerScrollOffset,
                     firstVisibleDayID: firstVisibleDayID,
                     tripTitleByDayID: tripTitleByDayID,
                     mode: presentationMode,
@@ -461,10 +462,12 @@ struct JournalView: View {
                 .lineLimit(sizeProgress < 1 ? nil : 1)
                 .padding(.horizontal, 14 * sizeProgress)
                 .padding(.vertical, 9 * sizeProgress)
-                .frame(width: titleWidth, alignment: sizeProgress < 1 ? .leading : .center)
+                .frame(width: isFloatingSearchTitle ? nil : titleWidth, alignment: sizeProgress < 1 ? .leading : .center)
                 .background(.regularMaterial.opacity(progress), in: .capsule)
-                .offset(x: titleOffset)
                 .accessibilityIdentifier("Journal trip title")
+                .frame(maxWidth: isFloatingSearchTitle ? .infinity : nil)
+                .padding(.leading, isFloatingSearchTitle && reservesLeadingAction ? 52 : 0)
+                .offset(x: isFloatingSearchTitle ? 0 : titleOffset)
 
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
