@@ -6,6 +6,70 @@ import Testing
 
 @Suite("Database-backed journal", .serialized)
 struct JournalServiceTests {
+    @Test func journalSearchReturnsCompleteDaysNewestFirst() throws {
+        let fixture = try JournalFixture(currentBloggerName: "HiddenAuthor")
+        let date = fixture.now
+        let olderDate = fixture.date("2026-12-31T12:00:00Z")
+        let olderID = try fixture.service.createBlogItem(
+            blogText: "Earlier stop", date: olderDate, timeZoneIdentifier: "UTC", locationName: "Café Central"
+        )
+        let newerID = try fixture.service.createBlogItem(
+            blogText: "A café on the waterfront", date: date, timeZoneIdentifier: "UTC",
+            photos: [fixture.photoDraft(byte: 1, date: date, caption: "Café terrace")]
+        )
+        let companionID = try fixture.service.createBlogItem(
+            blogText: "Evening walk", date: date.addingTimeInterval(3600), timeZoneIdentifier: "UTC"
+        )
+        let journal = try TripDisplay.allEntries(from: fixture.service.loadTrips())
+        let oldestFirst = TripDisplay.re_sorted(journal, newestFirst: false)
+        let search = try #require(JournalSearch("  CAF  "))
+        let days = search.results(in: oldestFirst).days
+        #expect(days.map(\.localDay) == ["2027-01-15", "2026-12-31"])
+        #expect(days.map { $0.blogItems.map(\.id) } == [[newerID, companionID], [olderID]])
+        #expect(days.first?.blogItems.first?.photos.first?.caption == "Café terrace")
+        for term in ["waterf", "TERRACE", "central"] {
+            let query = try #require(JournalSearch(term))
+            #expect(query.results(in: journal).days.count == 1)
+        }
+        for term in ["idden", "HiddenAuthor", "January", "aterfront"] {
+            let query = try #require(JournalSearch(term))
+            #expect(query.results(in: journal).days.isEmpty)
+        }
+        #expect(JournalSearch("  ") == nil)
+    }
+
+    @Test func journalSearchTracksDatabaseChangesAndOnlyShowsTheActiveBlog() throws {
+        let fixture = try JournalFixture()
+        let search = try #require(JournalSearch("Ravenna"))
+        func matchingItems() throws -> [BlogItem.ID] {
+            let journal = try TripDisplay.allEntries(from: fixture.service.loadTrips())
+            return search.results(in: journal).days.flatMap { $0.blogItems.map(\.id) }
+        }
+        let id = try fixture.service.createBlogItem(blogText: "Arrival", date: fixture.now, timeZoneIdentifier: "UTC")
+        let otherBlog = UUID()
+        let otherAuthor = UUID()
+        try fixture.database.write { db in
+            try Blog.insert {
+                Blog.Draft(id: otherBlog, title: "Other", createdAt: .now, updatedAt: .now)
+            }.execute(db)
+            try Blogger.insert {
+                Blogger.Draft(id: otherAuthor, blogID: otherBlog, displayName: "Guest", createdAt: .now, updatedAt: .now)
+            }.execute(db)
+            try BlogItem.insert {
+                BlogItem.Draft(blogID: otherBlog, authorID: otherAuthor, blogText: "Ravenna", createdAt: .now,
+                               updatedAt: .now, itemDate: fixture.now, localDay: "2027-01-15")
+            }.execute(db)
+        }
+        #expect(try matchingItems().isEmpty)
+        // Exercise a database write arriving outside the Journal editor, as sync does.
+        try fixture.database.write { db in
+            try BlogItem.find(id).update { $0.locationName = #bind("Ravenna") }.execute(db)
+        }
+        #expect(try matchingItems() == [id])
+        try fixture.service.deleteBlogItem(id: id)
+        #expect(try matchingItems().isEmpty)
+    }
+
     @MainActor @Test(arguments: [false, true])
     func newEntryStaysSavedWhenWebsiteIsUnavailable(publishToWeb: Bool) async throws {
         let fixture = try JournalFixture()

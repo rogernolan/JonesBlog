@@ -157,6 +157,7 @@ private struct BlogItemPhotoStrip: View {
     let syncStatus: BlogItemSyncStatus
 
     @Environment(\.journalViewportSize) private var journalViewportSize
+    @Environment(\.journalSearch) private var search
 
     var body: some View {
         if photos.count == 1, let photo = photos.first {
@@ -246,7 +247,7 @@ private struct BlogItemPhotoStrip: View {
     @ViewBuilder
     private func captionPill(for photo: PhotoItemDisplay) -> some View {
         if !photo.caption.isEmpty {
-            Text(photo.caption)
+            Text(search?.highlighted(AttributedString(photo.caption)) ?? AttributedString(photo.caption))
                 .font(.caption.weight(.semibold))
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -497,6 +498,7 @@ struct BlogItemCard: View {
     @FocusState private var isTextFocused: Bool
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.undoManager) private var undoManager
+    @Environment(\.journalSearch) private var search
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -528,7 +530,11 @@ struct BlogItemCard: View {
                 Button {
                     isShowingLocationMap = true
                 } label: {
-                    Label(item.location, systemImage: "mappin.and.ellipse")
+                    Label {
+                        Text(search?.highlighted(AttributedString(item.location)) ?? AttributedString(item.location))
+                    } icon: {
+                        Image(systemName: "mappin.and.ellipse")
+                    }
                         .font(.footnote)
                         .foregroundStyle(AppColors.locationGreen)
                         .accessibilityIdentifier("Journal blog item location")
@@ -652,7 +658,8 @@ struct BlogItemCard: View {
             if isEditingText, inlineEditingEnabled {
                 inlineTextEditor
             } else if !item.blogText.isEmpty {
-                Text(PostTextLinkifier.attributedString(item.blogText))
+                let linkedText = PostTextLinkifier.attributedString(item.blogText)
+                Text(search?.highlighted(linkedText) ?? linkedText)
                     .font(.body)
                     .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)

@@ -33,11 +33,14 @@ final class InstaBlogWebsitePublishingUITests: InstaBlogUITestCase {
             throw XCTSkip("Local publishing integration server is not configured.")
         }
         let app = makeApp()
+        let blogID = UUID()
+        app.launchEnvironment["INSTABLOG_UI_TEST_BLOG_ID"] = blogID.uuidString
         app.launchEnvironment["INSTABLOG_UI_TEST_WEBSITE_ACCOUNT"] = UUID().uuidString
         app.launchArguments += ["-ui-testing-seed-website-publishing", "-ui-testing-open-tab=settings"]
         app.launch()
         configureServer(server, in: app)
-        let url = try XCTUnwrap(URL(string: server))
+        let serverURL = try XCTUnwrap(URL(string: server))
+        let blogURL = serverURL.appending(path: "blogs/\(blogID.uuidString.lowercased())/")
         let configure = app.buttons["Configure web server"]
         for address in ["first@example.com,second@example.org", ""] {
             configure.tap()
@@ -55,7 +58,7 @@ final class InstaBlogWebsitePublishingUITests: InstaBlogUITestCase {
             }
             app.buttons["Save"].tap()
             XCTAssertTrue(configure.waitForExistence(timeout: uiLoadTimeout))
-            let (data, response) = try await URLSession.shared.data(from: url)
+            let (data, response) = try await URLSession.shared.data(from: blogURL)
             XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
             let expected = address.isEmpty ? "#contact-error" : "mailto:" + address
             XCTAssertTrue(String(decoding: data, as: UTF8.self).contains("href=\"\(expected)\">Contact us</a>"))

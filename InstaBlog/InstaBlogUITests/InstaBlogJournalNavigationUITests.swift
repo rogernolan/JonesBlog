@@ -3,6 +3,94 @@ import UIKit
 
 final class InstaBlogJournalNavigationUITests: InstaBlogUITestCase {
     @MainActor
+    func testLaunchShowsExpandedJournalAboveSearchAtTheTop() {
+        let app = makeApp()
+        app.launch()
+        let firstCard = card(withAccessibilityIdentifier: "Journal blog item card", in: app)
+        XCTAssertTrue(firstCard.waitForExistence(timeout: uiLoadTimeout))
+        let title = app.staticTexts["Journal trip title"]
+        let field = app.textFields["Search"]
+        XCTAssertEqual(title.label, "Journal")
+        let initialFieldY = field.frame.midY
+        let menu = app.buttons["Show menu"]
+        if menu.exists {
+            XCTAssertGreaterThanOrEqual(initialFieldY - 22, menu.frame.maxY)
+        }
+        XCTAssertGreaterThanOrEqual(initialFieldY - 22, title.frame.maxY)
+        app.swipeDown()
+        XCTAssertEqual(field.frame.midY, initialFieldY, accuracy: 2, "The Journal should already be at its top edge on launch.")
+    }
+
+    @MainActor
+    func testSubmittingSearchKeepsJournalMarginsAndCentersItsFloatingTitle() {
+        let app = makeApp()
+        app.launch()
+        let field = app.textFields["Search"]
+        let card = card(withAccessibilityIdentifier: "Journal blog item card", in: app)
+        XCTAssertTrue(field.waitForExistence(timeout: uiLoadTimeout))
+        XCTAssertTrue(card.waitForExistence(timeout: uiLoadTimeout))
+        let fieldLeft = field.frame.minX
+        let cardFrame = card.frame
+
+        field.tap()
+        field.typeText("Camargue\n")
+        XCTAssertTrue(app.buttons["Clear search"].waitForExistence(timeout: uiLoadTimeout))
+        XCTAssertEqual(field.frame.minX, fieldLeft, accuracy: 2, "Search field horizontal position")
+        XCTAssertEqual(card.frame.minX, cardFrame.minX, accuracy: 2, "DayPost leading edge")
+        XCTAssertEqual(card.frame.maxX, cardFrame.maxX, accuracy: 2, "DayPost trailing edge")
+        XCTAssertEqual(card.frame.midX, app.frame.midX, accuracy: 2, "DayPost centre")
+
+        app.swipeUp()
+        let title = app.staticTexts["Journal trip title"]
+        XCTAssertTrue(waitForPredicate(NSPredicate(format: "label == %@", "Camargue"), on: title))
+        XCTAssertEqual(title.frame.midX, app.frame.midX, accuracy: 2)
+    }
+
+    @MainActor
+    func testLongFloatingSearchTitleUsesAvailableJournalWidth() {
+        let app = makeApp()
+        app.launchArguments.append("-ui-testing-collapsed-journal-header")
+        app.launch()
+
+        let field = app.textFields["Search"]
+        XCTAssertTrue(field.waitForExistence(timeout: uiLoadTimeout))
+        field.tap()
+        let query = String(repeating: "A long journal search ", count: 8) + "today"
+        field.typeText(query + "\n")
+
+        let title = app.staticTexts["Journal trip title"]
+        XCTAssertTrue(waitForPredicate(NSPredicate(format: "label == %@", query), on: title))
+        let menu = app.buttons["Show menu"]
+        let leadingEdge = menu.exists ? menu.frame.maxX + 8 : app.frame.minX + 18
+        XCTAssertGreaterThanOrEqual(title.frame.minX, leadingEdge - 2)
+        let availableWidth = app.frame.maxX - 18 - leadingEdge
+        XCTAssertGreaterThanOrEqual(title.frame.width, availableWidth - 16)
+    }
+
+    @MainActor
+    func testJournalSearchSubmitsAndClears() {
+        let app = makeApp()
+        app.launch()
+        let field = app.textFields["Search"]
+        XCTAssertTrue(field.waitForExistence(timeout: uiLoadTimeout))
+        field.tap()
+        field.typeText("no-such-journal-entry")
+        let newestDay = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "DAY 2 OF")).firstMatch
+        XCTAssertTrue(newestDay.exists)
+        field.typeText("\n")
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS[c] %@", "No Results"))
+            .firstMatch.waitForExistence(timeout: uiLoadTimeout))
+        app.buttons["Clear search"].tap()
+        XCTAssertTrue(newestDay.waitForExistence(timeout: uiLoadTimeout))
+
+        field.tap()
+        field.typeText("bouilla\n")
+        XCTAssertTrue(newestDay.waitForExistence(timeout: uiLoadTimeout))
+        app.swipeUp()
+        XCTAssertTrue(waitForPredicate(NSPredicate(format: "label == %@", "bouilla"), on: app.staticTexts["Journal trip title"]))
+    }
+
+    @MainActor
     func testJournalHeaderLeadingPositionMatchesDeviceLayout() throws {
         let app = makeApp()
         app.launch()
