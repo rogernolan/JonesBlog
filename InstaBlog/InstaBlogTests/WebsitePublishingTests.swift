@@ -6,6 +6,52 @@ import UIKit
 
 @Suite("Website publishing")
 struct WebsitePublishingTests {
+    @Test func contactEmailIsValidatedAndOnlyEditedSettingsAreReplaced() async throws {
+        let db = try AppDatabase.makeInMemory()
+        let id = try BlogBootstrapService(database: db).bootstrap().blog.id
+        let store = WebsiteSettingsStore(database: db, loadLegacy: { nil })
+        func save(_ contact: String?) async throws {
+            try await store.save(WebsiteSettingsDraft(contactEmail: contact), for: id, addressEdited: false, keyEdited: false)
+        }
+        #expect(try await store.load(for: id).contactEmail == nil)
+        try await save(" jane+blog@example.com , rog@example.org ")
+        try await save(nil)
+        for invalid in ["jane@example.com, broken", "jane@example.com,", "jane@example.com\nBcc:rog@example.org"] {
+            await #expect(throws: WebsitePublishingError.self) { try await save(invalid) }
+        }
+        #expect(try await store.load(for: id).contactEmail == "jane+blog@example.com, rog@example.org")
+        try await save(" ")
+        #expect(try await store.load(for: id).contactEmail == "")
+    }
+
+    @Test func websiteContactUpdatesIncludeOnlyChangedRecipients() async throws {
+        let transport = PublishingTestTransport(contactEmail: "jane@example.com")
+        let publisher = try service(transport)
+        let id = UUID()
+        func save(_ address: String?) async throws {
+            try await publisher.updateAppearance(for: id, title: nil, fallbackTitle: "Blog", header: nil, contactEmail: address)
+        }
+        try await save(nil)
+        try await save("jane@example.com")
+        #expect(await transport.requests.allSatisfy { $0.httpMethod == "GET" })
+        let unavailable = PublishingTestTransport(publishStatus: 503, contactEmail: "jane@example.com")
+        await #expect(throws: WebsitePublishingError.self) {
+            try await service(unavailable).updateAppearance(
+                for: id, title: nil, fallbackTitle: "Blog", header: nil, contactEmail: "other@example.com"
+            )
+        }
+        try await save("other@example.com")
+        #expect(try uploadJSON(await unavailable.requests)["contactEmail"] as? String == "other@example.com")
+        #expect(try uploadJSON(await transport.requests)["contactEmail"] as? String == "other@example.com")
+        try await save("")
+        #expect(try uploadJSON(await transport.requests)["contactEmail"] as? String == "")
+        await #expect(throws: WebsitePublishingError.self) {
+            try await service(PublishingTestTransport()).updateAppearance(
+                for: id, title: nil, fallbackTitle: "Blog", header: nil, contactEmail: "other@example.com"
+            )
+        }
+    }
+
     @Test func sidebarTripsUsePublishedIDsAndJournalLocalDays() async throws {
         let database = try AppDatabase.makeInMemory()
         let workspace = try BlogBootstrapService(database: database).bootstrap()
@@ -398,17 +444,19 @@ private actor PublishingTestTransport {
     let publishStatus: Int
     let supportsHeaderChanges: Bool
     let headerImage: String?
+    let contactEmail: String?
     var requests: [URLRequest] = []
 
     init(
         known: [String: String] = [:], revision: String? = "revision-1", publishStatus: Int = 200,
-        supportsHeaderChanges: Bool = false, headerImage: String? = nil
+        supportsHeaderChanges: Bool = false, headerImage: String? = nil, contactEmail: String? = nil
     ) {
         self.known = known
         self.revision = revision
         self.publishStatus = publishStatus
         self.supportsHeaderChanges = supportsHeaderChanges
         self.headerImage = headerImage
+        self.contactEmail = contactEmail
     }
 
     func send(_ request: URLRequest) throws -> (Data, URLResponse) {
@@ -422,6 +470,7 @@ private actor PublishingTestTransport {
             json["entryTrips"] = [String: Any]()
             json["headerImage"] = headerImage as Any? ?? NSNull()
         }
+        if isManifest { json["contactEmail"] = contactEmail }
         return (try JSONSerialization.data(withJSONObject: json),
                 HTTPURLResponse(url: request.url!, statusCode: isManifest ? 200 : publishStatus,
                                 httpVersion: nil, headerFields: nil)!)

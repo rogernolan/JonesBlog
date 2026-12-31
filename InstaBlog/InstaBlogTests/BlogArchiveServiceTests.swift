@@ -10,9 +10,13 @@ struct BlogArchiveServiceTests {
         let source = try ArchiveFixture()
         let blogID = source.workspace.blog.id
         let address = "https://example.com"
+        let contact = "hello@example.com, info@example.org"
         let image = source.photoDraft.imageData
         try await source.database.write { db in
-            try Blog.find(blogID).update { $0.websiteServerAddress = #bind(address) }.execute(db)
+            try Blog.find(blogID).update {
+                $0.websiteServerAddress = #bind(address)
+                $0.websiteContactEmail = #bind(contact)
+            }.execute(db)
             try BlogWebsiteHeader.insert { BlogWebsiteHeader(blogID: blogID, image: image) }.execute(db)
         }
         let exported = try await source.archive.exportBlog(
@@ -22,11 +26,12 @@ struct BlogArchiveServiceTests {
         let importedID = try await destination.archive.importBlog(from: exported.url)
         let imported = try await destination.database.read { db in
             (
-                try Blog.find(db, key: importedID).websiteServerAddress,
+                try Blog.find(db, key: importedID),
                 try BlogWebsiteHeader.find(importedID).fetchOne(db)
             )
         }
-        #expect(imported.0 == address)
+        #expect(imported.0.websiteServerAddress == address)
+        #expect(imported.0.websiteContactEmail == contact)
         #expect(imported.1 == BlogWebsiteHeader(blogID: importedID, image: image))
     }
 

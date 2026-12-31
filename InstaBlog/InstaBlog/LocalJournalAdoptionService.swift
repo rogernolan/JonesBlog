@@ -228,11 +228,14 @@ nonisolated struct LocalJournalAdoptionService {
 
         do {
             try cloudDatabase.write { db in
-                if let address = source.blog.websiteServerAddress,
-                   try Blog.find(db, key: destinationBlogID).websiteServerAddress == nil {
+                let destination = try Blog.find(db, key: destinationBlogID)
+                if let address = source.blog.websiteServerAddress, destination.websiteServerAddress == nil {
                     try Blog.find(destinationBlogID).update {
                         $0.websiteServerAddress = #bind(address)
                     }.execute(db)
+                }
+                if let contact = source.blog.websiteContactEmail, destination.websiteContactEmail == nil {
+                    try Blog.find(destinationBlogID).update { $0.websiteContactEmail = #bind(contact) }.execute(db)
                 }
                 if var header = source.websiteHeader,
                    try BlogWebsiteHeader.find(destinationBlogID).fetchOne(db) == nil {

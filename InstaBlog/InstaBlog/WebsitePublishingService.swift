@@ -50,12 +50,13 @@ nonisolated struct WebsitePublishingService: Sendable {
         let entries: [String: String]
         let headerImage: String?
         let supportsHeaderChanges: Bool
+        let contactEmail: String?
         let missingCountries: [String]?
         let entryPublishing: Bool
         let entryTrips: [String: WebsiteTripLink]?
         let entryDays: [String: String]
 
-        private enum CodingKeys: String, CodingKey { case revision, title, entries, headerImage, missingCountries, entryPublishing, entryTrips, entryDays }
+        private enum CodingKeys: String, CodingKey { case revision, title, entries, headerImage, contactEmail, missingCountries, entryPublishing, entryTrips, entryDays }
 
         init(from decoder: any Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -64,6 +65,7 @@ nonisolated struct WebsitePublishingService: Sendable {
             entries = try values.decode([String: String].self, forKey: .entries)
             headerImage = try values.decodeIfPresent(String.self, forKey: .headerImage)
             supportsHeaderChanges = values.contains(.headerImage)
+            contactEmail = try values.decodeIfPresent(String.self, forKey: .contactEmail)
             missingCountries = try values.decodeIfPresent([String].self, forKey: .missingCountries)
             entryPublishing = try values.decodeIfPresent(Bool.self, forKey: .entryPublishing) ?? false
             entryTrips = try values.decodeIfPresent([String: WebsiteTripLink].self, forKey: .entryTrips)
@@ -77,9 +79,10 @@ nonisolated struct WebsitePublishingService: Sendable {
         var entries: [WebsiteEntryUpload]
         let headerImage: WebsiteHeaderChange?
         var countries: [String: String]? = nil
+        var contactEmail: String? = nil
         var entryTrips: [String: WebsiteTripLink?] = [:]
 
-        enum CodingKeys: String, CodingKey { case expectedRevision, title, entries, headerImage, countries, entryTrips }
+        enum CodingKeys: String, CodingKey { case expectedRevision, title, entries, headerImage, contactEmail, countries, entryTrips }
 
         func encode(to encoder: any Encoder) throws {
             var values = encoder.container(keyedBy: CodingKeys.self)
@@ -89,6 +92,7 @@ nonisolated struct WebsitePublishingService: Sendable {
             try values.encode(entries, forKey: .entries)
             try values.encodeIfPresent(headerImage, forKey: .headerImage)
             try values.encodeIfPresent(countries, forKey: .countries)
+            try values.encodeIfPresent(contactEmail, forKey: .contactEmail)
             if !entryTrips.isEmpty { try values.encode(entryTrips, forKey: .entryTrips) }
         }
     }
@@ -110,7 +114,8 @@ nonisolated struct WebsitePublishingService: Sendable {
         let _: WebsitePublishResult = try await request(path: path + "/publish", body: JSONEncoder().encode(upload))
     }
 
-    func updateAppearance(for blogID: UUID, title: String?, fallbackTitle: String, header: WebsiteHeaderChange?) async throws {
+    func updateAppearance(for blogID: UUID, title: String?, fallbackTitle: String, header: WebsiteHeaderChange?,
+                          contactEmail: String? = nil) async throws {
         let path = "api/blogs/\(blogID.uuidString.lowercased())"
         let manifest: Manifest = try await request(path: path + "/manifest")
         let nextTitle = title ?? manifest.title ?? fallbackTitle
@@ -118,8 +123,13 @@ nonisolated struct WebsitePublishingService: Sendable {
             throw WebsitePublishingError.message("Update the web server to change the header image.")
         }
         let changedHeader = header.flatMap { $0.filename == manifest.headerImage ? nil : $0 }
-        guard nextTitle != manifest.title || changedHeader != nil else { return }
-        let upload = Upload(expectedRevision: manifest.revision, title: nextTitle, entries: [], headerImage: changedHeader)
+        if contactEmail != nil, manifest.contactEmail == nil {
+            throw WebsitePublishingError.message("Update the web server to change the contact email.")
+        }
+        let changedContact = contactEmail == manifest.contactEmail ? nil : contactEmail
+        guard nextTitle != manifest.title || changedHeader != nil || changedContact != nil else { return }
+        let upload = Upload(expectedRevision: manifest.revision, title: nextTitle, entries: [],
+                            headerImage: changedHeader, contactEmail: changedContact)
         let body = try await JournalMutationRunner.run { try JSONEncoder().encode(upload) }
         let _: WebsitePublishResult = try await request(path: path + "/publish", body: body)
     }
@@ -161,6 +171,9 @@ nonisolated struct WebsitePublishingService: Sendable {
         var upload = Upload(expectedRevision: manifest.revision, title: manifest.title ?? settings.title,
                             entries: [], headerImage: manifest.revision == nil ? settings.header : nil)
         if action != .withdraw {
+            if manifest.revision == nil, manifest.contactEmail != nil {
+                upload.contactEmail = settings.contactEmail
+            }
             guard let item, item.id == id else { throw WebsitePublishingError.message("The journal entry is unavailable.") }
             let day = DayPostDisplay(date: item.date, localDay: "", route: [], blogItems: [item])
             let snapshot = try await JournalMutationRunner.run { try WebsitePostRenderer.snapshots(days: [day])[0] }

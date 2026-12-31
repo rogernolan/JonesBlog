@@ -130,7 +130,8 @@ nonisolated enum DevelopmentCloudKitSchemaBootstrapper {
                     title: "Schema Bootstrap",
                     createdAt: timestamp,
                     updatedAt: timestamp,
-                    websiteServerAddress: "https://example.com"
+                    websiteServerAddress: "https://example.com",
+                    websiteContactEmail: "contact@example.com"
                 )
             }.execute(db)
         }

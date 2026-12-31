@@ -162,6 +162,8 @@ struct WebsitePublishingSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var savedTitle: String?
     @State private var editedTitle: String?
+    @State private var savedContactEmail: String?
+    @State private var editedContactEmail: String?
     @State private var serverAddress = ""
     @State private var publishingKey = ""
     @State private var savedHeader: WebsiteHeaderChange?
@@ -206,6 +208,16 @@ struct WebsitePublishingSettingsView: View {
                     .autocorrectionDisabled()
                     .accessibilityIdentifier("Website publishing key")
             }
+            Section("Web contact email") {
+                TextField("Web contact email", text: Binding(
+                    get: { editedContactEmail ?? savedContactEmail ?? "" },
+                    set: { editedContactEmail = $0 }
+                ), prompt: Text("One or more addresses, separated by commas"))
+                    .keyboardType(.emailAddress)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .accessibilityIdentifier("Web contact email")
+            }
             Section("Blog header") {
                 headerPreview(image)
                     .listRowInsets(EdgeInsets())
@@ -244,6 +256,7 @@ struct WebsitePublishingSettingsView: View {
                 for try await shared in store.changes(for: blogID) {
                     let draft = try store.resolve(shared, for: blogID)
                     savedTitle = draft.title
+                    savedContactEmail = draft.contactEmail
                     if !addressEdited && !keyEdited {
                         serverAddress = draft.serverAddress
                         publishingKey = draft.publishingKey
@@ -301,7 +314,8 @@ struct WebsitePublishingSettingsView: View {
     private func save() {
         isSaving = true
         let draft = WebsiteSettingsDraft(
-            title: title, serverAddress: serverAddress, publishingKey: publishingKey, header: pendingHeader
+            title: title, serverAddress: serverAddress, publishingKey: publishingKey,
+            header: pendingHeader, contactEmail: editedContactEmail
         )
         Task {
             defer { isSaving = false }
@@ -309,13 +323,14 @@ struct WebsitePublishingSettingsView: View {
                 try await store.save(
                     draft, for: blogID, titleEdited: editedTitle != nil, addressEdited: addressEdited, keyEdited: keyEdited
                 )
-                if editedTitle != nil || pendingHeader != nil {
+                if editedTitle != nil || pendingHeader != nil || editedContactEmail != nil {
                     let saved = try await store.load(for: blogID)
                     if let connection = try saved.connection() {
                         do {
                             try await WebsitePublishingService(configuration: connection).updateAppearance(
                                 for: blogID, title: editedTitle != nil ? saved.title : nil,
-                                fallbackTitle: saved.title, header: pendingHeader
+                                fallbackTitle: saved.title, header: pendingHeader,
+                                contactEmail: editedContactEmail == nil ? nil : saved.contactEmail
                             )
                         } catch {
                             throw WebsitePublishingError.message("Settings were saved to the journal. The website update failed. \(error.localizedDescription) Tap Save to retry.")

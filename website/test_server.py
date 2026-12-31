@@ -13,7 +13,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree
 
-from server import MAX_UPLOAD, Publisher, PublishingServer, PublishError, document
+from server import MAX_UPLOAD, Publisher, PublishingServer, PublishError, blog_page, document
 
 
 BLOG = "00000000-0000-0000-0000-000000000001"
@@ -27,6 +27,34 @@ def entry(identifier=FIRST, text="First", date=1):
 
 
 class PublisherTests(unittest.TestCase):
+    def test_contact_link_on_existing_blogs_and_after_edit_or_clear(self):
+        self.post([entry()])
+
+        def save(contact):
+            self.publisher.publish(BLOG, {"expectedRevision": self.publisher.manifest(BLOG)["revision"],
+                                         "title": "Our Blog", "entries": [], "contactEmail": contact})
+
+        def contact_link():
+            page = blog_page(self.publisher.current(BLOG), "/rss.xml")
+            self.assertIn('>RSS feed</a><a class="contact-link"', page)
+            return page
+
+        self.assertIn('href="#contact-error">Contact us</a>', contact_link())
+        save("first@example.com")
+        self.assertIn('href="mailto:first@example.com"', contact_link())
+        save("first+blog@example.com , second@example.org")
+        self.post([entry(SECOND)], title="Updated title")
+        expected = 'href="mailto:first%2Bblog@example.com,second@example.org">Contact us</a>'
+        self.assertIn(expected, contact_link())
+        self.assertIn(expected, self.page())
+        with self.assertRaises(PublishError):
+            save("first@example.com,invalid")
+        self.assertIn(expected, contact_link())
+        save("")
+        self.assertIn('href="#contact-error">Contact us</a>', contact_link())
+        self.assertIn('>Contact email not configured.</p>', self.page())
+        self.assertEqual(self.publisher.manifest(BLOG)["contactEmail"], "")
+
     def test_upgrade_clears_old_entries_once_and_preserves_title_and_header(self):
         self.post([entry()])
         path = Path(self.temporary.name) / BLOG / "current" / "manifest.json"
@@ -245,7 +273,9 @@ class HTTPTests(unittest.TestCase):
         self.assertIn(f'rel="alternate" type="application/rss+xml" title="RSS" href="{path}rss.xml"', page)
         feed_link = f'<a href="{path}rss.xml">RSS feed</a>'
         self.assertEqual(page.count(feed_link), 1)
-        self.assertIn(f'</h1>{feed_link}<h2 id="countries">Countries</h2>', page)
+        contact_link = '<a class="contact-link" href="#contact-error">Contact us</a>'
+        self.assertIn(f'</h1>{feed_link}{contact_link}', page)
+        self.assertLess(page.index(contact_link), page.index('<h2 id="countries">Countries</h2>'))
         self.assertIn(f'id="entry-{FIRST}"', page)
 
     def test_entry_switch_adds_trip_and_withdrawing_last_post_removes_it(self):

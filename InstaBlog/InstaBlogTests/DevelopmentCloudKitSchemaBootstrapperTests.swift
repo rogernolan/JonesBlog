@@ -89,6 +89,7 @@ struct DevelopmentCloudKitSchemaBootstrapperTests {
         #expect(snapshot.7.tripID != nil)
         #expect(snapshot.8.image != nil)
         #expect(snapshot.10.websiteServerAddress != nil)
+        #expect(snapshot.10.websiteContactEmail != nil)
         #expect(snapshot.9?.parentRecordType == "blogs")
         #expect(snapshot.9?.parentRecordPrimaryKey.flatMap(UUID.init(uuidString:)) == ids.blog)
     }

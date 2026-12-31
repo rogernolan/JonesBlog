@@ -13,6 +13,24 @@ nonisolated struct WebsiteSettingsDraft: Sendable {
     var serverAddress = ""
     var publishingKey = ""
     var header: WebsiteHeaderChange?
+    var contactEmail: String?
+
+    static func normalizedContactEmail(_ input: String) throws -> String {
+        if input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "" }
+        let addresses = input.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        let atom = #"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+"#
+        let label = #"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"#
+        let pattern = #"\A\#(atom)(?:\.\#(atom))*@\#(label)(?:\.\#(label))+\z"#
+        for address in addresses {
+            guard !address.isEmpty else {
+                throw WebsitePublishingError.message("Enter an email address between each comma.")
+            }
+            guard address.range(of: pattern, options: .regularExpression) != nil else {
+                throw WebsitePublishingError.message("Invalid contact email address: \(address)")
+            }
+        }
+        return addresses.joined(separator: ", ")
+    }
 
     func connection() throws -> WebsitePublishingConfiguration? {
         guard !serverAddress.isEmpty, !publishingKey.isEmpty else { return nil }
@@ -29,6 +47,7 @@ nonisolated struct WebsiteSettingsStore: Sendable {
     struct SharedSettings: Sendable {
         let title: String
         let address: String?
+        let contactEmail: String?
         let header: BlogWebsiteHeader?
     }
 
@@ -127,6 +146,7 @@ nonisolated struct WebsiteSettingsStore: Sendable {
         return try SharedSettings(
             title: blog.title,
             address: blog.websiteServerAddress,
+            contactEmail: blog.websiteContactEmail,
             header: BlogWebsiteHeader.find(blogID).fetchOne(db)
         )
     }
@@ -154,7 +174,8 @@ nonisolated struct WebsiteSettingsStore: Sendable {
             title: WebsiteSettingsDraft.displayTitle(shared.title),
             serverAddress: address,
             publishingKey: key,
-            header: header
+            header: header,
+            contactEmail: shared.contactEmail
         )
     }
 
@@ -166,6 +187,7 @@ nonisolated struct WebsiteSettingsStore: Sendable {
         keyEdited: Bool
     ) async throws {
         let title = WebsiteSettingsDraft.displayTitle(draft.title)
+        let contactEmail = try draft.contactEmail.map(WebsiteSettingsDraft.normalizedContactEmail)
         if titleEdited, title.unicodeScalars.count > 500 {
             throw WebsitePublishingError.message("Use 500 characters or fewer for the blog title.")
         }
@@ -183,6 +205,9 @@ nonisolated struct WebsiteSettingsStore: Sendable {
         let legacy = try loadLegacy()
         try await database.write { db in
             let existing = try Self.sharedSettings(for: blogID, in: db)
+            if let contactEmail, contactEmail != existing.contactEmail {
+                try Blog.find(blogID).update { $0.websiteContactEmail = #bind(contactEmail) }.execute(db)
+            }
             if titleEdited, title != existing.title {
                 try Blog.find(blogID).update {
                     $0.title = #bind(title)

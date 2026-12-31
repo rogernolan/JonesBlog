@@ -209,6 +209,9 @@ nonisolated enum AppDatabase {
             try db.execute(sql: "ALTER TABLE blogItems ADD COLUMN isPublished INTEGER NOT NULL DEFAULT 0")
             try db.execute(sql: "ALTER TABLE blogItems ADD COLUMN publicationUnconfirmed INTEGER NOT NULL DEFAULT 0")
         }
+        migrator.registerMigration("014 Add website contact email") { db in
+            try db.execute(sql: "ALTER TABLE blogs ADD COLUMN websiteContactEmail TEXT")
+        }
         return migrator
     }()
 

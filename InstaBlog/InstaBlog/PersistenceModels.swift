@@ -14,6 +14,7 @@ nonisolated struct Blog: Codable, Hashable, Identifiable, Sendable {
     var createdAt: Date
     var updatedAt: Date
     var websiteServerAddress: String?
+    var websiteContactEmail: String?
 }
 
 @Table("blogWebsiteHeaders")
