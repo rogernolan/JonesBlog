@@ -3,6 +3,25 @@ import UIKit
 
 final class InstaBlogJournalNavigationUITests: InstaBlogUITestCase {
     @MainActor
+    func testLaunchShowsExpandedJournalAboveSearchAtTheTop() {
+        let app = makeApp()
+        app.launch()
+        let firstCard = card(withAccessibilityIdentifier: "Journal blog item card", in: app)
+        XCTAssertTrue(firstCard.waitForExistence(timeout: uiLoadTimeout))
+        let title = app.staticTexts["Journal trip title"]
+        let field = app.textFields["Search"]
+        XCTAssertEqual(title.label, "Journal")
+        let initialFieldY = field.frame.midY
+        let menu = app.buttons["Show menu"]
+        if menu.exists {
+            XCTAssertGreaterThanOrEqual(initialFieldY - 22, menu.frame.maxY)
+        }
+        XCTAssertGreaterThanOrEqual(initialFieldY - 22, title.frame.maxY)
+        app.swipeDown()
+        XCTAssertEqual(field.frame.midY, initialFieldY, accuracy: 2, "The Journal should already be at its top edge on launch.")
+    }
+
+    @MainActor
     func testSubmittingSearchKeepsJournalMarginsAndCentersItsFloatingTitle() {
         let app = makeApp()
         app.launch()

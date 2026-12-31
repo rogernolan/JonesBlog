@@ -307,7 +307,11 @@ struct JournalView: View {
         .scrollPosition($scrollPosition)
         .defaultScrollAnchor(readingEdge == .top ? .top : .bottom, for: .initialOffset)
         .onChange(of: displayedTrip.days.isEmpty) { _, isEmpty in
-            if !isEmpty { scrollPosition.scrollTo(edge: readingEdge) }
+            // The initial anchor already positions the Journal below its expanded header.
+            // Scrolling again when the first days arrive slides Search under the header.
+            if !isEmpty && (presentationMode == .trip || submittedSearch != nil) {
+                scrollPosition.scrollTo(edge: readingEdge)
+            }
         }
         .onChange(of: scrollTrigger) {
             withAnimation { scrollPosition.scrollTo(edge: readingEdge) }
