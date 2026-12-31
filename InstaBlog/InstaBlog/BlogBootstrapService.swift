@@ -20,6 +20,7 @@ nonisolated enum BootstrapPreparation: Equatable {
 }
 
 nonisolated struct FirstRunSeed: Sendable {
+    var blogID: Blog.ID? = nil
     let primaryBloggerDisplayName: String
     let additionalBloggerDisplayNames: [String]
     let tripTitle: String
@@ -125,7 +126,7 @@ nonisolated struct BlogBootstrapService {
             } else {
                 let insertedBlog = try Blog.insert {
                     Blog.Draft(
-                        id: uuid(),
+                        id: seed?.blogID ?? uuid(),
                         createdAt: timestamp,
                         updatedAt: timestamp
                     )

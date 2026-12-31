@@ -85,17 +85,19 @@ final class InstaBlogWebsitePublishingUITests: InstaBlogUITestCase {
             throw XCTSkip("Local publishing integration server is not configured.")
         }
         let app = makeApp()
+        let blogID = UUID()
+        app.launchEnvironment["INSTABLOG_UI_TEST_BLOG_ID"] = blogID.uuidString
         app.launchEnvironment["INSTABLOG_UI_TEST_WEBSITE_ACCOUNT"] = UUID().uuidString
         app.launchArguments += ["-ui-testing-seed-website-publishing", "-ui-testing-open-tab=settings"]
         app.launch()
         let name = "Save test " + UUID().uuidString
         configureServer(server, in: app, title: name)
-        // Use an isolated server for this test so its root opens this blog.
-        let url = try XCTUnwrap(URL(string: server))
-        let (data, response) = try await URLSession.shared.data(from: url)
+        let serverURL = try XCTUnwrap(URL(string: server))
+        let blogURL = serverURL.appending(path: "blogs/\(blogID.uuidString.lowercased())/")
+        let (data, response) = try await URLSession.shared.data(from: blogURL)
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
         let page = String(decoding: data, as: UTF8.self)
-        XCTAssertTrue(page.contains("<h1>\(name)</h1>") || page.contains(">\(name)</a>"))
+        XCTAssertTrue(page.contains("<h1>\(name)</h1>"), "Expected the saved title on \(blogURL)")
     }
 
     @MainActor
