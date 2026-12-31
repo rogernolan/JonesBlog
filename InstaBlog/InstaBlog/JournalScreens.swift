@@ -408,7 +408,9 @@ struct JournalView: View {
             let title = presentationMode == .trip
                 ? trip.title
                 : JournalTitlePresentation(
-                    scrollOffset: headerScrollOffset,
+                    // Trip names follow the Journal's actual scroll position. A search
+                    // term appears whenever its floating header is presented.
+                    scrollOffset: submittedSearch == nil ? scrollOffset : headerScrollOffset,
                     firstVisibleDayID: firstVisibleDayID,
                     tripTitleByDayID: tripTitleByDayID,
                     mode: presentationMode,
