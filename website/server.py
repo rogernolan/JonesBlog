@@ -55,6 +55,19 @@ figcaption { display: inline-block; margin: 8px 0; padding: 5px 10px; background
 .metadata { color: #626262; font-size: .875rem; line-height: 1.6; }
 .text { white-space: pre-wrap; line-height: 1.5; }
 .location, a { color: #176b3c; }
+.location > a { display: inline-flex; align-items: flex-start; gap: .4em; max-width: 100%; }
+.location > a::before {
+    content: '';
+    flex: none;
+    width: .9em;
+    height: 1em;
+    margin-top: .08em;
+    background:
+        radial-gradient(circle closest-side, currentColor 90%, transparent) center top / .44em .44em,
+        linear-gradient(currentColor, currentColor) center .37em / .1em .42em,
+        radial-gradient(ellipse closest-side, transparent 65%, currentColor 75% 90%, transparent) center bottom / 100% .38em;
+    background-repeat: no-repeat;
+}
 .map { margin-top: 12px; }
 footer { font-size: .8rem; color: #626262; }
 footer img { width: 110px; height: 20px; border-radius: 0; margin-bottom: 8px; }
