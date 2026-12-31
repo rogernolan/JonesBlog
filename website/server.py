@@ -97,6 +97,7 @@ footer img { width: 110px; height: 20px; border-radius: 0; margin-bottom: 8px; }
 .blog nav h1 { text-align: left; }
 .blog nav a { display: block; width: fit-content; color: #984b09; }
 .blog nav a[href$="rss.xml"], .blog nav .contact-link { font-size: .875rem; }
+.blog nav a[href$="rss.xml"] + .contact-link { margin-top: .75rem; }
 #contact-error:not(:target) { display: none; }
 .blog nav h2 { font-size: 1.18rem; color: #494949; margin: 2.25rem 0 .5rem; }
 .blog nav button, .trip-links a { display: block; max-width: 100%; padding: .45rem .6rem; border: 0; background: transparent; color: #984b09; text-align: left; text-decoration: underline; text-underline-offset: .15em; font: inherit; overflow-wrap: anywhere; cursor: pointer; }
@@ -486,7 +487,7 @@ class Handler(BaseHTTPRequestHandler):
                 origin = f"http://localhost:{self.server.server_port}"
         return f"{origin}/blogs/{blog_id}/"
 
-    def reply(self, status, data, content_type="application/json", *, map_nonce=None):
+    def reply(self, status, data, content_type="application/json", *, map_nonce=None, contact_link=False):
         if content_type == "application/json":
             data = json.dumps(data).encode()
         elif isinstance(data, str):
@@ -503,7 +504,11 @@ class Handler(BaseHTTPRequestHandler):
                       f"style-src 'nonce-{map_nonce}'; img-src {apple} blob:; "
                       f"connect-src {apple} blob:; worker-src {apple} blob:; frame-src {apple}")
         else:
-            policy = (f"script-src 'sha256-{GALLERY_SCRIPT_HASH}'; "
+            scripts = f"'sha256-{GALLERY_SCRIPT_HASH}'"
+            if contact_link and self.server.origin:
+                # Cloudflare serves its email link decoder under a versioned path here.
+                scripts += f" {self.server.origin}/cdn-cgi/scripts/"
+            policy = (f"script-src {scripts}; "
                       "img-src 'self'; style-src 'unsafe-inline'")
         self.send_header("Content-Security-Policy", restrictions + policy)
         self.end_headers()
@@ -564,7 +569,7 @@ class Handler(BaseHTTPRequestHandler):
                     data = MAP_LINK.sub(rb'\g<1>/map?', data)
                 discovery = f'<link rel="alternate" type="application/rss+xml" title="RSS" href="{blog_path}">'
                 data = data.replace(b"</head>", discovery.encode() + b"</head>", 1)
-                self.reply(200, data, "text/html; charset=utf-8")
+                self.reply(200, data, "text/html; charset=utf-8", contact_link=bool(manifest.get("contactEmail")))
             elif match := re.fullmatch(rf"/blogs/({UUID})/rss\.xml", path):
                 publication = self.server.publisher.current(match[1])
                 if publication["revision"] is None:
