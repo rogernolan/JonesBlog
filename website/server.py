@@ -487,7 +487,7 @@ class Handler(BaseHTTPRequestHandler):
                 origin = f"http://localhost:{self.server.server_port}"
         return f"{origin}/blogs/{blog_id}/"
 
-    def reply(self, status, data, content_type="application/json", *, map_nonce=None):
+    def reply(self, status, data, content_type="application/json", *, map_nonce=None, contact_link=False):
         if content_type == "application/json":
             data = json.dumps(data).encode()
         elif isinstance(data, str):
@@ -504,7 +504,11 @@ class Handler(BaseHTTPRequestHandler):
                       f"style-src 'nonce-{map_nonce}'; img-src {apple} blob:; "
                       f"connect-src {apple} blob:; worker-src {apple} blob:; frame-src {apple}")
         else:
-            policy = (f"script-src 'sha256-{GALLERY_SCRIPT_HASH}'; "
+            scripts = f"'sha256-{GALLERY_SCRIPT_HASH}'"
+            if contact_link and self.server.origin:
+                # Cloudflare serves its email link decoder under a versioned path here.
+                scripts += f" {self.server.origin}/cdn-cgi/scripts/"
+            policy = (f"script-src {scripts}; "
                       "img-src 'self'; style-src 'unsafe-inline'")
         self.send_header("Content-Security-Policy", restrictions + policy)
         self.end_headers()
@@ -565,7 +569,7 @@ class Handler(BaseHTTPRequestHandler):
                     data = MAP_LINK.sub(rb'\g<1>/map?', data)
                 discovery = f'<link rel="alternate" type="application/rss+xml" title="RSS" href="{blog_path}">'
                 data = data.replace(b"</head>", discovery.encode() + b"</head>", 1)
-                self.reply(200, data, "text/html; charset=utf-8")
+                self.reply(200, data, "text/html; charset=utf-8", contact_link=bool(manifest.get("contactEmail")))
             elif match := re.fullmatch(rf"/blogs/({UUID})/rss\.xml", path):
                 publication = self.server.publisher.current(match[1])
                 if publication["revision"] is None:

@@ -278,6 +278,25 @@ class HTTPTests(unittest.TestCase):
         self.assertLess(page.index(contact_link), page.index('<h2 id="countries">Countries</h2>'))
         self.assertIn(f'id="entry-{FIRST}"', page)
 
+    def test_contact_decoder_policy_uses_only_configured_origin_for_configured_contacts(self):
+        self.publish([entry()])
+        page = Request(self.url + f"/blogs/{BLOG}/", headers={"Host": "wrong.example"})
+
+        def script_sources():
+            with urlopen(page, timeout=5) as response:
+                policy = response.headers["Content-Security-Policy"]
+            return next(part.split()[1:] for part in policy.split(";") if part.strip().startswith("script-src "))
+
+        self.server.origin = "https://journal.example"
+        original = script_sources()
+        self.assertEqual(len(original), 1)
+        self.assertTrue(original[0].startswith("'sha256-"))
+        self.server.publisher.publish(BLOG, {"expectedRevision": self.server.publisher.manifest(BLOG)["revision"],
+                                            "title": "Our Blog", "entries": [], "contactEmail": "hello@example.org"})
+        self.assertEqual(script_sources(), original + ["https://journal.example/cdn-cgi/scripts/"])
+        self.server.origin = None
+        self.assertEqual(script_sources(), original)
+
     def test_entry_switch_adds_trip_and_withdrawing_last_post_removes_it(self):
         api = self.url + f"/api/blogs/{BLOG}/entries"
         headers = {"Authorization": "Bearer test-publishing-key", "Content-Type": "application/json"}
