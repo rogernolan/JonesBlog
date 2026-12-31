@@ -875,7 +875,10 @@ struct InstaBlogApp: App {
             } else if ProcessInfo.processInfo.arguments.contains("-ui-testing-seed-inline-editing") {
                 return DevelopmentSampleData.inlineEditingUITestSeed
             } else if ProcessInfo.processInfo.arguments.contains("-ui-testing-seed-website-publishing") {
-                return DevelopmentSampleData.websitePublishingUITestSeed
+                var seed = DevelopmentSampleData.websitePublishingUITestSeed
+                seed.blogID = ProcessInfo.processInfo.environment["INSTABLOG_UI_TEST_BLOG_ID"]
+                    .flatMap(UUID.init(uuidString:))
+                return seed
             } else if ProcessInfo.processInfo.arguments.contains("-ui-testing-seed-share-email") {
                 return DevelopmentSampleData.shareEmailUITestSeed
             } else if ProcessInfo.processInfo.arguments.contains("-ui-testing-seed-elevation") {
