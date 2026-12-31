@@ -50,15 +50,10 @@ final class InstaBlogWebsitePublishingUITests: InstaBlogUITestCase {
         let title = app.textFields["Website blog title"]
         let gradient = app.staticTexts["Website gradient title"]
         XCTAssertTrue(title.waitForExistence(timeout: uiLoadTimeout))
-        XCTAssertEqual(title.value as? String, "My Blog")
         XCTAssertEqual(gradient.label, "My Blog")
 
         let newTitle = "Scotland & the Isles"
-        title.tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: uiLoadTimeout))
-        title.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5)).tap()
-        title.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "My Blog".count))
-        title.typeText(newTitle)
+        replaceDefaultTitle(in: title, with: newTitle, app: app)
         XCTAssertEqual(gradient.label, newTitle)
         app.buttons["Save"].tap()
 
@@ -122,10 +117,7 @@ final class InstaBlogWebsitePublishingUITests: InstaBlogUITestCase {
         XCTAssertTrue(app.buttons["Delete header image"].exists)
         if let title {
             let field = app.textFields["Website blog title"]
-            field.tap()
-            field.typeKey("a", modifierFlags: .command)
-            field.typeText(title)
-            XCTAssertEqual(field.value as? String, title)
+            replaceDefaultTitle(in: field, with: title, app: app)
         }
         let address = app.textFields["Website server address"]
         XCTAssertTrue(address.waitForExistence(timeout: uiLoadTimeout))
@@ -142,6 +134,18 @@ final class InstaBlogWebsitePublishingUITests: InstaBlogUITestCase {
         }
         key.typeText("test-publishing-key")
         tapDismissingSavePassword(app.buttons["Save"], revealing: settings, in: app)
+    }
+
+    @MainActor
+    private func replaceDefaultTitle(in field: XCUIElement, with title: String, app: XCUIApplication) {
+        let defaultTitle = "My Blog"
+        XCTAssertEqual(field.value as? String, defaultTitle)
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: uiLoadTimeout))
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5)).tap()
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: defaultTitle.count))
+        field.typeText(title)
+        XCTAssertEqual(field.value as? String, title)
     }
 
     @MainActor
