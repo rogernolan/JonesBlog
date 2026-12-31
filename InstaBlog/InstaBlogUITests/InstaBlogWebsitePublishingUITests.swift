@@ -2,6 +2,67 @@ import XCTest
 
 final class InstaBlogWebsitePublishingUITests: InstaBlogUITestCase {
     @MainActor
+    func testWebContactEmailPersistsInServerSettings() throws {
+        let app = makeApp()
+        app.launchEnvironment["INSTABLOG_UI_TEST_WEBSITE_ACCOUNT"] = UUID().uuidString
+        app.launchArguments += ["-ui-testing-seed-website-publishing", "-ui-testing-open-tab=settings"]
+        app.launch()
+        let configure = app.buttons["Configure web server"]
+        XCTAssertTrue(configure.waitForExistence(timeout: uiLoadTimeout))
+        configure.tap()
+        let contact = app.textFields["Web contact email"]
+        XCTAssertTrue(contact.waitForExistence(timeout: uiLoadTimeout))
+        XCTAssertGreaterThan(contact.frame.midY, app.secureTextFields["Website publishing key"].frame.midY)
+        XCTAssertLessThan(contact.frame.midY, app.textFields["Website blog title"].frame.midY)
+        contact.tap()
+        contact.typeText("first@example.com,second@example.org")
+        app.buttons["Save"].tap()
+        XCTAssertTrue(configure.waitForExistence(timeout: uiLoadTimeout))
+        configure.tap()
+        XCTAssertTrue(contact.waitForExistence(timeout: uiLoadTimeout))
+        XCTAssertEqual(contact.value as? String, "first@example.com, second@example.org")
+        let preview = XCTAttachment(screenshot: app.screenshot())
+        preview.name = "Web contact email settings"
+        preview.lifetime = .keepAlways
+        add(preview)
+    }
+
+    @MainActor
+    func testSavingAndClearingContactUpdatesPublishedWebsite() async throws {
+        guard let server = ProcessInfo.processInfo.environment["INSTABLOG_WEBSITE_TEST_SERVER"] else {
+            throw XCTSkip("Local publishing integration server is not configured.")
+        }
+        let app = makeApp()
+        app.launchEnvironment["INSTABLOG_UI_TEST_WEBSITE_ACCOUNT"] = UUID().uuidString
+        app.launchArguments += ["-ui-testing-seed-website-publishing", "-ui-testing-open-tab=settings"]
+        app.launch()
+        configureServer(server, in: app)
+        let url = try XCTUnwrap(URL(string: server))
+        let configure = app.buttons["Configure web server"]
+        for address in ["first@example.com,second@example.org", ""] {
+            configure.tap()
+            let field = app.textFields["Web contact email"]
+            XCTAssertTrue(field.waitForExistence(timeout: uiLoadTimeout))
+            field.tap()
+            if address.isEmpty {
+                let saved = try XCTUnwrap(field.value as? String)
+                XCTAssertEqual(saved, "first@example.com, second@example.org")
+                field.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5)).tap()
+                field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: saved.count))
+                XCTAssertFalse((field.value as? String ?? "").contains("@"))
+            } else {
+                field.typeText(address)
+            }
+            app.buttons["Save"].tap()
+            XCTAssertTrue(configure.waitForExistence(timeout: uiLoadTimeout))
+            let (data, response) = try await URLSession.shared.data(from: url)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+            let expected = address.isEmpty ? "#contact-error" : "mailto:" + address
+            XCTAssertTrue(String(decoding: data, as: UTF8.self).contains("href=\"\(expected)\">Contact us</a>"))
+        }
+    }
+
+    @MainActor
     func testNewPhotoPostCanChooseWebPublicationBeforeSaving() throws {
         let app = makeApp()
         app.launchArguments += ["-ui-testing-seed-photo-post-draft", "-ui-testing-open-compose"]
@@ -118,15 +179,19 @@ final class InstaBlogWebsitePublishingUITests: InstaBlogUITestCase {
         if let title {
             let field = app.textFields["Website blog title"]
             replaceDefaultTitle(in: field, with: title, app: app)
+            // Editing the title can scroll the Server section above the visible form.
+            app.collectionViews.firstMatch.swipeDown()
         }
         let address = app.textFields["Website server address"]
-        XCTAssertTrue(address.waitForExistence(timeout: uiLoadTimeout))
+        XCTAssertTrue(waitForPredicate(NSPredicate(format: "hittable == true"), on: address))
         address.tap()
+        XCTAssertTrue(waitForPredicate(NSPredicate(format: "hasKeyboardFocus == true"), on: address))
         // Both fields are replaced explicitly so a previous run can be retried.
         if let value = address.value as? String, value.hasPrefix("http") {
             address.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count))
         }
         address.typeText(server)
+        XCTAssertEqual(address.value as? String, server)
         let key = app.secureTextFields["Website publishing key"]
         key.tap()
         if let value = key.value as? String, value != "Publishing key" {

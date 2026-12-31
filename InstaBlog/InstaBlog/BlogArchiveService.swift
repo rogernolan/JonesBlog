@@ -471,7 +471,8 @@ nonisolated struct BlogArchiveService: @unchecked Sendable {
                 title: manifest.blog.title,
                 createdAt: manifest.blog.createdAt,
                 updatedAt: manifest.blog.updatedAt,
-                websiteServerAddress: manifest.blog.websiteServerAddress
+                websiteServerAddress: manifest.blog.websiteServerAddress,
+                websiteContactEmail: manifest.blog.websiteContactEmail
             )
         }.execute(db)
         if var websiteHeader = manifest.websiteHeader {

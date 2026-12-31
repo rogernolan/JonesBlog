@@ -65,6 +65,7 @@ struct AppDatabaseTests {
             #expect(workspace.activeBlogID == blogID)
             #expect(blog.title == "My Blog")
             #expect(blog.websiteServerAddress == nil)
+            #expect(blog.websiteContactEmail == nil)
             #expect(try BlogWebsiteHeader.find(blogID).fetchOne(db) == nil)
             #expect(try String.fetchOne(db, sql: "SELECT blogText FROM blogItems WHERE id = 'item'") == "Preserve me")
         }
@@ -133,6 +134,7 @@ struct AppDatabaseTests {
             "011 Add blog item map visibility",
             "012 Add shared website settings",
             "013 Add per-entry website publication",
+            "014 Add website contact email",
         ])
     }
 

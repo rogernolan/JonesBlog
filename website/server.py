@@ -18,7 +18,7 @@ from email.utils import formatdate
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 import uuid
 from xml.etree import ElementTree
 
@@ -32,6 +32,9 @@ MAP_PAGE = Path(__file__).with_name("map.html")
 MAP_LINK = re.compile(rb'(<p class="location"><a href=")https://maps\.apple\.com/(?:search|place)\?')
 ENTRY_TEXT = re.compile(r'<p class="text">(.*?)</p>', re.DOTALL)
 XML_INVALID = re.compile(r"[^\x09\x0a\x0d\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+EMAIL_ATOM = r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+"
+DOMAIN_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+CONTACT_EMAIL = re.compile(rf"{EMAIL_ATOM}(?:\.{EMAIL_ATOM})*@{DOMAIN_LABEL}(?:\.{DOMAIN_LABEL})+")
 HOST_PORT = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9.-]*|\[[0-9A-Fa-f:]+\])(?::[0-9]{1,5})?")
 CSS = """:root { color-scheme: light; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #222; background: #f5f4f0; }
 * { box-sizing: border-box; }
@@ -93,7 +96,8 @@ footer img { width: 110px; height: 20px; border-radius: 0; margin-bottom: 8px; }
 }
 .blog nav h1 { text-align: left; }
 .blog nav a { display: block; width: fit-content; color: #984b09; }
-.blog nav a[href$="rss.xml"] { font-size: .875rem; }
+.blog nav a[href$="rss.xml"], .blog nav .contact-link { font-size: .875rem; }
+#contact-error:not(:target) { display: none; }
 .blog nav h2 { font-size: 1.18rem; color: #494949; margin: 2.25rem 0 .5rem; }
 .blog nav button, .trip-links a { display: block; max-width: 100%; padding: .45rem .6rem; border: 0; background: transparent; color: #984b09; text-align: left; text-decoration: underline; text-underline-offset: .15em; font: inherit; overflow-wrap: anywhere; cursor: pointer; }
 .blog nav button[aria-pressed=true], .trip-links a[aria-current=page] { font-weight: bold; background: #e7e4dc; border-radius: .3rem; }
@@ -250,11 +254,18 @@ def blog_page(manifest, feed_path=None):
         buttons.append(f'<button value="{value}" aria-pressed="{pressed}">{label}</button>')
         options.append(f'<option value="{value}">{label}</option>')
     feed_link = f'<a href="{html.escape(feed_path)}">RSS feed</a>' if feed_path else ''
+    recipients = manifest.get("contactEmail", "")
+    if recipients:
+        destination = "mailto:" + ",".join(quote(address.strip(), safe="@") for address in recipients.split(","))
+        contact = f'<a class="contact-link" href="{destination}">Contact us</a>'
+    else:
+        contact = ('<a class="contact-link" href="#contact-error">Contact us</a>'
+                   '<p id="contact-error" tabindex="-1">Contact email not configured.</p>')
     trip_links = ['<a href="?" aria-current="page">All posts</a>']
     for trip_id, title in trips.items():
         trip_links.append(f'<a href="?trip={html.escape(trip_id)}" data-trip="{html.escape(trip_id)}">{html.escape(title)}</a>')
     trip_nav = '<h2>Trips</h2><div class="trip-links">' + ''.join(trip_links) + '</div>' if trips else ''
-    navigation = (f'<nav aria-label="Journal navigation"><h1>{html.escape(manifest["title"])}</h1>{feed_link}{trip_nav}<h2 id="countries">Countries</h2>'
+    navigation = (f'<nav aria-label="Journal navigation"><h1>{html.escape(manifest["title"])}</h1>{feed_link}{contact}{trip_nav}<h2 id="countries">Countries</h2>'
                   + ''.join(buttons) + '<select aria-labelledby="countries">' + ''.join(options) + '</select></nav>')
     return document(manifest["title"], "\n".join(posts), manifest.get("headerImage"), navigation)
 
@@ -283,6 +294,7 @@ class Publisher:
         return {"revision": current["revision"], "title": current["title"],
                 "entryPublishing": True,
                 "headerImage": current.get("headerImage"),
+                "contactEmail": current.get("contactEmail", ""),
                 "entryTrips": {key: entry["trip"] for key, entry in current["entries"].items() if entry.get("trip")},
                 "entryDays": {key: entry["localDay"] for key, entry in current["entries"].items() if entry.get("localDay")},
                 "missingCountries": [key for key, entry in current["entries"].items() if not entry.get("country")],
@@ -299,6 +311,14 @@ class Publisher:
             raise PublishError(400, "A blog title is required (up to 500 characters).")
         if not isinstance(incoming, list):
             raise PublishError(400, "Entries must be a list.")
+        contact = request.get("contactEmail", current.get("contactEmail", ""))
+        if not isinstance(contact, str):
+            raise PublishError(400, "Invalid contact email.")
+        if contact:
+            addresses = [address.strip(" ") for address in contact.split(",")]
+            if not all(CONTACT_EMAIL.fullmatch(address) for address in addresses):
+                raise PublishError(400, "Invalid contact email.")
+            contact = ", ".join(addresses)
         entries = {} if reset else dict(current["entries"])
         removed = entries.pop(withdraw, None) is not None
         countries = request.get("countries", {})
@@ -398,7 +418,7 @@ class Publisher:
                 trips_changed = True
 
         if (not reset and not removed and not trips_changed and not filled and not added and not updated and title == current["title"]
-                and header_image == current.get("headerImage")):
+                and header_image == current.get("headerImage") and contact == current.get("contactEmail", "")):
             return {"added": 0, "updated": 0, "unchanged": unchanged}
 
         blog = self.directory / blog_id
@@ -414,7 +434,8 @@ class Publisher:
         revision = uuid.uuid4().hex
         snapshot = blog / "revisions" / revision
         snapshot.mkdir(parents=True)
-        manifest = {"entryPublishing": True, "revision": revision, "title": title, "headerImage": header_image, "entries": entries}
+        manifest = {"entryPublishing": True, "revision": revision, "title": title, "headerImage": header_image,
+                    "contactEmail": contact, "entries": entries}
         try:
             (snapshot / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
             (snapshot / "index.html").write_text(blog_page(manifest), encoding="utf-8")
