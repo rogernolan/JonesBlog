@@ -179,15 +179,19 @@ final class InstaBlogWebsitePublishingUITests: InstaBlogUITestCase {
         if let title {
             let field = app.textFields["Website blog title"]
             replaceDefaultTitle(in: field, with: title, app: app)
+            // Editing the title can scroll the Server section above the visible form.
+            app.collectionViews.firstMatch.swipeDown()
         }
         let address = app.textFields["Website server address"]
-        XCTAssertTrue(address.waitForExistence(timeout: uiLoadTimeout))
+        XCTAssertTrue(waitForPredicate(NSPredicate(format: "hittable == true"), on: address))
         address.tap()
+        XCTAssertTrue(waitForPredicate(NSPredicate(format: "hasKeyboardFocus == true"), on: address))
         // Both fields are replaced explicitly so a previous run can be retried.
         if let value = address.value as? String, value.hasPrefix("http") {
             address.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count))
         }
         address.typeText(server)
+        XCTAssertEqual(address.value as? String, server)
         let key = app.secureTextFields["Website publishing key"]
         key.tap()
         if let value = key.value as? String, value != "Publishing key" {
