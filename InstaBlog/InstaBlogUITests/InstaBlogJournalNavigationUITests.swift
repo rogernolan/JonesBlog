@@ -3,6 +3,31 @@ import UIKit
 
 final class InstaBlogJournalNavigationUITests: InstaBlogUITestCase {
     @MainActor
+    func testSubmittingSearchKeepsJournalMarginsAndCentersItsFloatingTitle() {
+        let app = makeApp()
+        app.launch()
+        let field = app.textFields["Search"]
+        let card = card(withAccessibilityIdentifier: "Journal blog item card", in: app)
+        XCTAssertTrue(field.waitForExistence(timeout: uiLoadTimeout))
+        XCTAssertTrue(card.waitForExistence(timeout: uiLoadTimeout))
+        let fieldLeft = field.frame.minX
+        let cardFrame = card.frame
+
+        field.tap()
+        field.typeText("Camargue\n")
+        XCTAssertTrue(app.buttons["Clear search"].waitForExistence(timeout: uiLoadTimeout))
+        XCTAssertEqual(field.frame.minX, fieldLeft, accuracy: 2, "Search field horizontal position")
+        XCTAssertEqual(card.frame.minX, cardFrame.minX, accuracy: 2, "DayPost leading edge")
+        XCTAssertEqual(card.frame.maxX, cardFrame.maxX, accuracy: 2, "DayPost trailing edge")
+        XCTAssertEqual(card.frame.midX, app.frame.midX, accuracy: 2, "DayPost centre")
+
+        app.swipeUp()
+        let title = app.staticTexts["Journal trip title"]
+        XCTAssertTrue(waitForPredicate(NSPredicate(format: "label == %@", "Camargue"), on: title))
+        XCTAssertEqual(title.frame.midX, app.frame.midX, accuracy: 2)
+    }
+
+    @MainActor
     func testLongFloatingSearchTitleUsesAvailableJournalWidth() {
         let app = makeApp()
         app.launchArguments.append("-ui-testing-collapsed-journal-header")

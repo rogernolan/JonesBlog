@@ -264,7 +264,7 @@ struct JournalView: View {
                         if index < displayedTrip.days.count - 1 { Divider() }
                     }
                 }
-                .padding(.horizontal, 18)
+                .padding(.horizontal, presentationMode == .allEntries ? 0 : 18)
                 .padding(.vertical, 16)
                 .scrollTargetLayout()
                 .environment(\.journalSearch, submittedSearch)
@@ -284,6 +284,7 @@ struct JournalView: View {
             guard let topmostVisibleDayID = visibleDayIDs.first else { return }
             firstVisibleDayID = topmostVisibleDayID
         }
+        .padding(.horizontal, presentationMode == .allEntries ? 18 : 0)
         .safeAreaInset(edge: .top) { tripHeader.padding(.horizontal, 18) }
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle("")
@@ -337,7 +338,6 @@ struct JournalView: View {
         .padding(.leading, 12)
         .frame(minHeight: 44)
         .background(Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 12))
-        .padding(.horizontal, 18)
     }
 
     private func submitSearch() {
@@ -420,6 +420,10 @@ struct JournalView: View {
                 measuredTitleWidth: measuredTitleWidth
             )
             let expandedOffset = reservesLeadingAction ? actionReservation : 0
+            let searchLeadingInset: CGFloat = isFloatingSearchTitle && reservesLeadingAction ? 52 : 0
+            // Balance the menu clearance while the title fits. A long query can use the trailing space.
+            let remainingTitleSpace = proxy.size.width - searchLeadingInset - measuredTitleWidth - 28
+            let searchTrailingInset = min(searchLeadingInset, max(0, remainingTitleSpace))
             let titleWidth = expandedWidth + (compactLayout.width - expandedWidth) * sizeProgress
             let titleOffset = expandedOffset + (compactLayout.offset - expandedOffset) * positionProgress
 
@@ -466,7 +470,8 @@ struct JournalView: View {
                 .background(.regularMaterial.opacity(progress), in: .capsule)
                 .accessibilityIdentifier("Journal trip title")
                 .frame(maxWidth: isFloatingSearchTitle ? .infinity : nil)
-                .padding(.leading, isFloatingSearchTitle && reservesLeadingAction ? 52 : 0)
+                .padding(.leading, searchLeadingInset)
+                .padding(.trailing, searchTrailingInset)
                 .offset(x: isFloatingSearchTitle ? 0 : titleOffset)
 
             }
